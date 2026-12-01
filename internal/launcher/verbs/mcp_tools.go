@@ -194,7 +194,7 @@ var mcpHandlers = map[string]mcpHandler{
 		StorageUri string  `json:"storageUri"`
 		Language   *string `json:"language"`
 	}) (mcpAnswer, error) {
-		upload := call.client().Yield.Resource(ctx, api.PutBinaryRequest{Name: args.Name, File: []byte(args.File), Format: args.Format, StorageUri: args.StorageUri, Language: args.Language})
+		upload := call.client().Yield.Resource(ctx, api.PutBinaryRequest{Name: args.Name, File: api.ByteSourceOf([]byte(args.File)), Format: args.Format, StorageUri: args.StorageUri, Language: args.Language})
 		created, err := upload.Wait(ctx)
 		return mcpAnswer{structured: map[string]any{"resourceId": created.ResourceId}}, err
 	}),

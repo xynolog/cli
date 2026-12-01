@@ -281,7 +281,7 @@ func yieldOne(u *launcher.UI, c *launcher.VerbClient, root, up, name string) int
 	}
 
 	created, err := c.Yield.Resource(c.Context(), api.PutBinaryRequest{
-		Name: name, File: content, Format: format, StorageUri: "file://" + rel,
+		Name: name, File: api.ByteSourceOf(content), Format: format, StorageUri: "file://" + rel,
 	}).Wait(c.Context())
 	if err == nil {
 		u.Ok("Yielded: %s → %s", up, created.ResourceId)

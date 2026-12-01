@@ -251,7 +251,12 @@ func printEvent(u *launcher.UI, render *listenRenderer, frame xynolog.Frame, asJ
 	if asJSON {
 		// UNCHANGED, deliberately: scripts parse this. The human rendering must
 		// never leak into the machine one.
-		b, _ := json.Marshal(map[string]any{"channel": frame.Channel, "payload": frame.Payload, "scope": frame.Scope.String()})
+		// An unscoped frame's scope is written empty, as it always was.
+		scope := ""
+		if frame.Scope != nil {
+			scope = frame.Scope.String()
+		}
+		b, _ := json.Marshal(map[string]any{"channel": frame.Channel, "payload": frame.Payload, "scope": scope})
 		fmt.Println(string(b))
 		return
 	}

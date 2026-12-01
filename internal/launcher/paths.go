@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/xynolog/sdk/go/api"
 )
 
 // systemName: this build's OS as the path rules name it — "macos", "windows",
@@ -121,8 +123,8 @@ func keyStagingPattern(key string) string {
 
 // runDirPrefix: what the directory a run of the instance of the knowledge
 // base keyed key makes (run.go) is named with; os.MkdirTemp adds its digits.
-func runDirPrefix(key, instance string) string {
-	return "xynolog-run." + key + "." + instance + "."
+func runDirPrefix(key string, instance api.RunInstance) string {
+	return "xynolog-run." + key + "." + string(instance) + "."
 }
 
 // keyRunDirPattern: the run directories of the knowledge base keyed key, as a

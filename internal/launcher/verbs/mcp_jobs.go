@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/xynolog/cli/internal/launcher"
 	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/api"
 )
@@ -29,7 +30,7 @@ const jobCancelWithin = 10 * time.Second
 // A job that fails, or one whose call is cancelled, is the tool's error; a
 // cancelled call cancels its job, which the queue does cooperatively: a
 // running job stops when its worker does.
-func followDelegation[C any](ctx context.Context, call mcpCall, job *xynolog.Delegation[C]) (C, error) {
+func followDelegation[C api.JobCompleteCommandMember](ctx context.Context, call mcpCall, job *xynolog.Delegation[C]) (C, error) {
 	var done C
 	c := call.client()
 	following, stop := context.WithCancel(ctx)
@@ -42,33 +43,43 @@ func followDelegation[C any](ctx context.Context, call mcpCall, job *xynolog.Del
 			var failed *xynolog.JobError
 			switch {
 			case ctx.Err() != nil && !jobID.IsZero():
-				asked, cancelled := context.WithTimeout(context.WithoutCancel(ctx), jobCancelWithin)
-				_, cancelErr := c.Job.Cancel(asked, jobID)
-				cancelled()
-				if cancelErr != nil {
-					return done, &mcpRefusal{fmt.Sprintf("The call was cancelled; cancelling its job %s failed: %v", jobID, cancelErr)}
-				}
-				return done, &mcpRefusal{fmt.Sprintf("The call was cancelled, and so was its job %s.", jobID)}
+				return done, cancelJob(ctx, c, jobID)
 			case errors.As(err, &failed):
 				return done, &mcpRefusal{fmt.Sprintf("Job %s failed: %s", failed.JobID, failed.Message)}
 			}
 			return done, err
 		}
 		switch e := event.(type) {
-		case xynolog.JobCreated:
+		case api.JobEventCreated[C]:
 			jobID = e.Data.JobId
 			notify(fmt.Sprintf("Job %s created", jobID))
-		case xynolog.JobProgressed:
+		case api.JobEventProgress[C]:
 			if text := progressText(e.Data.Message); text != "" {
 				notify(text)
 			}
-		case xynolog.JobAttemptFailed:
+		case api.JobEventFailed[C]:
 			notify(fmt.Sprintf("An attempt failed (%s); the queue is running the job again", e.Data.Error))
-		case xynolog.JobCompleted[C]:
+		case api.JobEventComplete[C]:
 			return e.Data, nil
 		}
 	}
+	// Events ends with neither an event nor a failure once the call is
+	// cancelled.
+	if ctx.Err() != nil && !jobID.IsZero() {
+		return done, cancelJob(ctx, c, jobID)
+	}
 	return done, fmt.Errorf("job %s was no longer followed before it completed", jobID)
+}
+
+// cancelJob cancels the job of a call that was cancelled, and says so as the
+// call's error.
+func cancelJob(ctx context.Context, c *launcher.VerbClient, jobID api.JobId) error {
+	asked, cancelled := context.WithTimeout(context.WithoutCancel(ctx), jobCancelWithin)
+	defer cancelled()
+	if _, err := c.Job.Cancel(asked, jobID); err != nil {
+		return &mcpRefusal{fmt.Sprintf("The call was cancelled; cancelling its job %s failed: %v", jobID, err)}
+	}
+	return &mcpRefusal{fmt.Sprintf("The call was cancelled, and so was its job %s.", jobID)}
 }
 
 // progressNotifier sends a call's progress as notifications, when the

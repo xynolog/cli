@@ -134,7 +134,7 @@ func signIn(ctx context.Context, u *UI, target *StackState, shown func(api.Devic
 	}
 
 	if err := keepSignIn(ctx, key, api.StoredSession{
-		Access:             tokens.Access,
+		Access:             api.AccessToken(tokens.Access),
 		Refresh:            tokens.Refresh,
 		ClientId:           xynolog.ScriptClientID,
 		TokenEndpoint:      endpoints.Token,
