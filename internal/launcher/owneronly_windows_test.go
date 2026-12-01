@@ -138,7 +138,7 @@ func TestWhatTheLauncherKeepsIsClosedUnderAnOpenHome(t *testing.T) {
 
 	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"a@example.com","iss":"http://issuer.example/realms/xynolog","exp":4102444800}`))
 	if err := keepSignIn(context.Background(), "local", api.StoredSession{
-		Access: "eyJhbGciOiJub25lIn0." + claims + ".c2ln", Refresh: "refresh-1",
+		Access: api.AccessToken("eyJhbGciOiJub25lIn0." + claims + ".c2ln"), Refresh: "refresh-1",
 		ClientId: xynolog.ScriptClientID, TokenEndpoint: "http://issuer.example/token",
 	}); err != nil {
 		t.Fatal(err)
