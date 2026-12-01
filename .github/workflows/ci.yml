@@ -60,7 +60,7 @@ jobs:
     name: Upstream lock and SDK bundle
     needs: nightly-due
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.nightly-due.outputs.due == 'true') }}
-    uses: xynolog/sdk/.github/workflows/upstream.yml@514c424448d5e9a51713350c5245b1db6ee8db82
+    uses: xynolog/sdk/.github/workflows/upstream.yml@40bc7b7bb73470e7af5aeffa9549a704784309d3
     with:
       languages: go codegen
       release: false
@@ -79,7 +79,7 @@ jobs:
       - uses: ./.github/actions/sdk-go-proxy
       - name: The generated Go is what the pinned SDK's generator writes
         run: make check-generated SDK_ARTIFACTS="$RUNNER_TEMP/sdk-artifacts"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -105,7 +105,7 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/sdk-go-proxy
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -125,7 +125,7 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/sdk-go-proxy
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -163,7 +163,7 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/sdk-go-proxy
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
