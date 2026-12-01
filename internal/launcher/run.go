@@ -55,13 +55,14 @@ const runPoll = 100 * time.Millisecond
 
 // runContainer: the container of the instance of the knowledge base keyed
 // key, by the name its caller gave it (RunInstance.json).
-func runContainer(key, instance string) string {
-	return "xynolog-" + key + "-run-" + instance
+func runContainer(key string, instance api.RunInstance) string {
+	return "xynolog-" + key + "-run-" + string(instance)
 }
 
 // runSpec: one run, as its caller states it (ServiceRunParams.json).
 type runSpec struct {
-	root, runtime, service, instance string
+	root, runtime, service string
+	instance               api.RunInstance
 	// document: the text written at the path the image's own arguments name;
 	// nil for none.
 	document *string
@@ -650,7 +651,7 @@ func signalContainer(rt, name string, signal api.ServiceSignalParamsSignal) (del
 // signalService sends a run's instance signal. delivered=false: the instance
 // has exited, and its run is not yet answered. ok=false: refused or failed,
 // and said — control.instance-not-found for a name with no run in flight.
-func signalService(u *UI, root, named, instance string, signal api.ServiceSignalParamsSignal) (delivered, ok bool) {
+func signalService(u *UI, root, named string, instance api.RunInstance, signal api.ServiceSignalParamsSignal) (delivered, ok bool) {
 	kb, ok := runTarget(u, root)
 	if !ok {
 		return false, false
@@ -814,7 +815,7 @@ func Run(args []string) int {
 			runtime := api.Runtime(v)
 			p.Runtime = &runtime
 		case "--instance":
-			p.Instance = v
+			p.Instance = api.RunInstance(v)
 		case "--document":
 			text, err := os.ReadFile(v)
 			if err != nil {
@@ -921,7 +922,7 @@ func Signal(args []string) int {
 		u.Fail("Name the instance and the signal: xynolog signal <instance> term|kill")
 		return 1
 	}
-	p.Instance, p.Signal = positionals[0], api.ServiceSignalParamsSignal(positionals[1])
+	p.Instance, p.Signal = api.RunInstance(positionals[0]), api.ServiceSignalParamsSignal(positionals[1])
 	if p.Target.Root == "" {
 		kb, err := cwdKBRoot()
 		if err != nil {

@@ -117,7 +117,7 @@ func TestListenToAScopeHoldsItAndPrintsWhatItCarriesRawInProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	carried := bus.ResourceScopedChannels[0]
-	frame := xynolog.Frame{Channel: carried, Envelope: xynolog.Envelope{Scope: resource}, Payload: json.RawMessage(`{"resourceId":"res-7"}`)}
+	frame := xynolog.Frame{Channel: carried, Envelope: api.Envelope{Scope: &resource}, Payload: json.RawMessage(`{"resourceId":"res-7"}`)}
 	held := 0
 
 	run := listened(t, fake, []string{"--scope", "res-7", "--json"}, noNames, func() { held = fake.Holds(resource) }, frame)

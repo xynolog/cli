@@ -105,7 +105,7 @@ func recordCodespace(t *testing.T) {
 	}
 	store := xynolog.NewSignInStore(filepath.Join(launcher.StateDir(), xynolog.SignInFile))
 	if err := store.Entry("codespace:o/n").Keep(context.Background(), api.StoredSession{
-		Access: tokenTagged("cs-token", 300*time.Second), ClientId: xynolog.ScriptClientID,
+		Access: api.AccessToken(tokenTagged("cs-token", 300*time.Second)), ClientId: xynolog.ScriptClientID,
 	}); err != nil {
 		t.Fatal(err)
 	}

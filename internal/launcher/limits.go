@@ -19,6 +19,7 @@ package launcher
 // silent about the rest.
 
 import (
+	"context"
 	"strconv"
 	"sync"
 	"time"
@@ -74,7 +75,9 @@ func fetchModelCeilings(u *UI, st *StackState) modelCeilings {
 	)
 	for _, op := range bus.LimitsOperations {
 		wg.Go(func() {
-			r, err := xynolog.Request(platform.Context(), platform.Wire, op, api.InferenceLimitsRequest{}, statusCeilingTimeout)
+			ctx, cancel := context.WithTimeout(platform.Context(), statusCeilingTimeout)
+			defer cancel()
+			r, err := xynolog.Request(ctx, platform.Wire, op, api.InferenceLimitsRequest{})
 			if err != nil {
 				return
 			}

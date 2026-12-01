@@ -34,8 +34,8 @@ const weaverDocumentTarget = "/etc/xynolog/weaver.json"
 // 2026-10-21): a cursor is never a correctness input, so losing the file,
 // as every `xynolog start` does when it makes the container again, costs
 // time and never correctness. The service mounts no state for it.
-func cursorsPath(service string) string {
-	return "/tmp/xynolog/" + service + "-cursors.json"
+func cursorsPath(service string) api.CursorsPath {
+	return api.CursorsPath("/tmp/xynolog/" + service + "-cursors.json")
 }
 
 // graphSecrets: the variables a document reaching the graph names, and so the

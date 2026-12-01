@@ -116,7 +116,7 @@ func storeSession(t *testing.T, issuer *issuerStub, lifetime time.Duration) {
 	t.Helper()
 	store := xynolog.NewSignInStore(filepath.Join(launcher.StateDir(), xynolog.SignInFile))
 	if err := store.Entry(localKey).Keep(context.Background(), api.StoredSession{
-		Access: tokenTagged("token-1", lifetime), Refresh: "refresh-1",
+		Access: api.AccessToken(tokenTagged("token-1", lifetime)), Refresh: "refresh-1",
 		ClientId: xynolog.ScriptClientID, TokenEndpoint: issuer.URL + "/token",
 	}); err != nil {
 		t.Fatal(err)

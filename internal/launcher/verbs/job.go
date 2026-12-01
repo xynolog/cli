@@ -96,7 +96,7 @@ type delegation struct {
 // it, its progress, and each attempt the queue runs again. It gives the
 // completion. ok=false: the job failed, could not be created or followed, or
 // completed as another verb's, and that was said.
-func follow[C any](u *launcher.UI, c *launcher.VerbClient, d delegation, job *xynolog.Delegation[C]) (done C, ok bool) {
+func follow[C api.JobCompleteCommandMember](u *launcher.UI, c *launcher.VerbClient, d delegation, job *xynolog.Delegation[C]) (done C, ok bool) {
 	var jobID api.JobId
 	for event, err := range job.Events(c.Context()) {
 		if err != nil {
@@ -122,14 +122,14 @@ func follow[C any](u *launcher.UI, c *launcher.VerbClient, d delegation, job *xy
 			return done, false
 		}
 		switch e := event.(type) {
-		case xynolog.JobCreated:
+		case api.JobEventCreated[C]:
 			jobID = e.Data.JobId
 			note := "job " + jobID.String()
 			if d.note != "" {
 				note = d.note + "; " + note
 			}
 			u.Log("%s %s", d.doing, u.Dim("("+note+")"))
-		case xynolog.JobProgressed:
+		case api.JobEventProgress[C]:
 			// JobProgress is the one progress shape for every job type. The
 			// wire carries a code and typed params, never a sentence: each
 			// client owns its own words. A code this launcher does not know
@@ -137,13 +137,13 @@ func follow[C any](u *launcher.UI, c *launcher.VerbClient, d delegation, job *xy
 			if text := progressText(e.Data.Message); text != "" {
 				u.Log("%s", u.Dim(text))
 			}
-		case xynolog.JobAttemptFailed:
+		case api.JobEventFailed[C]:
 			attempt := "An attempt"
 			if e.Data.Attempt != nil {
 				attempt = fmt.Sprintf("Attempt %d", *e.Data.Attempt)
 			}
 			u.Log("%s", u.Dim(fmt.Sprintf("%s failed (%s); the queue is running the job again", attempt, e.Data.Error)))
-		case xynolog.JobCompleted[C]:
+		case api.JobEventComplete[C]:
 			return e.Data, true
 		}
 	}
