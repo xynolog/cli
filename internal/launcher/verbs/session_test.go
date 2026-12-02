@@ -30,8 +30,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -610,4 +612,42 @@ func TestExpiredSessionWhoseIssuerDoesNotAnswerIsKeptUntried(t *testing.T) {
 	if _, still := kept(t); !still {
 		t.Errorf("a sign-in whose issuer did not answer was forgotten")
 	}
+}
+
+// A session that ends while a delegated verb follows its job ends the verb,
+// saying why: the follower is abandoned when the session ends, and gives
+// neither the job's end nor a failure. Here the stream drops once the job is
+// created, the gateway refuses the token it is reopened with, and the issuer
+// will not renew it.
+func TestDelegatedVerbSaysTheSessionEndedWhileItFollowed(t *testing.T) {
+	var refusing atomic.Bool
+	gateway := newGatewayStub(t, func(token string) bool { return token == "token-1" && !refusing.Load() })
+	gateway.replies[creating] = `{"jobId":"job-1"}`
+	gatewayFixture(t, gateway)
+	issuer := newIssuerStub(t, http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Token is not active"}`)
+	storeSession(t, issuer, time.Hour)
+
+	var code int
+	ended := false
+	_, stderr := harness.CaptureOutput(t, func() {
+		done := make(chan int, 1)
+		go func() { done <- Mark([]string{"--delegate", "res-1", "--motivation", "highlighting"}) }()
+		if !within(func() bool { return slices.Contains(gateway.acceptedEmits(), creating) }) {
+			return
+		}
+		refusing.Store(true)
+		gateway.CloseClientConnections()
+		select {
+		case code = <-done:
+			ended = true
+		case <-time.After(10 * time.Second):
+		}
+	})
+	if !ended {
+		t.Fatalf("mark --delegate did not end once its session did\n%s", stderr)
+	}
+	if code == 0 {
+		t.Errorf("mark --delegate succeeded once its session ended\n%s", stderr)
+	}
+	harness.MustContainAll(t, "stderr", stderr, "mark --delegate", "session was rejected", "could not renew", "xynolog login")
 }

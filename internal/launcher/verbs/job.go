@@ -147,6 +147,13 @@ func follow[C api.JobCompleteCommandMember](u *launcher.UI, c *launcher.VerbClie
 			return e.Data, true
 		}
 	}
+	// Events ends with neither an event nor a failure once its context is
+	// done: the session ended, and why is what the verb says.
+	if ended := context.Cause(c.Context()); ended != nil {
+		busFail(u, d.verb, ended)
+		return done, false
+	}
+	u.Fail("%s: job %s was no longer followed before it completed.", d.verb, jobID)
 	return done, false
 }
 
