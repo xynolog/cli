@@ -32,7 +32,7 @@ jobs:
 
   # On a push to main, the repository's labels become the org's seven.
   labels:
-    uses: xynolog/.github/.github/workflows/labels.yml@189966d08e740aa4e79460c9fce7a85769880193
+    uses: xynolog/.github/.github/workflows/labels.yml@74c9e842355cdb0bafd0ce23fa6f7b9cc8bf6d37
     permissions:
       issues: write
 
