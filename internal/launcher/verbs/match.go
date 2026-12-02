@@ -180,7 +180,7 @@ options:
 		if entityType != "" {
 			filters.EntityType = &entityType
 		}
-		found, err := c.Match.Resources(search, filters).Fresh(c.Context())
+		found, err := c.Match.Resources(search, &filters).Fresh(c.Context())
 		if err != nil {
 			return busFail(u, "match", c.Refusal(err))
 		}
@@ -193,7 +193,7 @@ options:
 
 	// Step 1: the annotation's context (streaming operation).
 	u.Log("Gathering context for %s...", annotationID)
-	gathered, err := c.Gather.Annotation(rid, aid, api.GatherAnnotationOptions{}).Wait(c.Context())
+	gathered, err := c.Gather.Annotation(rid, aid, &api.GatherAnnotationOptions{}).Wait(c.Context())
 	if err != nil {
 		return busFail(u, "match (gather step)", c.Refusal(err))
 	}
@@ -204,7 +204,7 @@ options:
 	if limit != 0 {
 		options.Limit = &limit
 	}
-	results, err := c.Match.Search(rid, aid, gathered.Response, options).Wait(c.Context())
+	results, err := c.Match.Search(rid, aid, gathered.Response, &options).Wait(c.Context())
 	if err != nil {
 		return busFail(u, "match", c.Refusal(err))
 	}

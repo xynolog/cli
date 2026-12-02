@@ -164,15 +164,14 @@ options:
 	// participant choose. They are mutually exclusive by construction: this
 	// emits one channel, never both.
 	channel := bus.BeckonFocus.Channel()
-	var subscribers int
-	var counted bool
+	var reached *int64
 	var err error
 	switch {
 	case sparkle:
 		channel = bus.BeckonSparkle.Channel()
-		subscribers, counted, err = c.Beckon.SparkleAll(c.Context(), *aid)
+		reached, err = c.Beckon.SparkleAll(c.Context(), *aid)
 	default:
-		subscribers, counted, err = c.Beckon.Attention(c.Context(), rid, aid)
+		reached, err = c.Beckon.Attention(c.Context(), rid, aid)
 	}
 	if err != nil {
 		return busFail(u, "beckon", c.Refusal(err))
@@ -186,6 +185,10 @@ options:
 	if sparkle {
 		verb = "Sparkled"
 	}
-	u.Ok("%s %s %s", verb, target, audienceNote(u, subscribers, counted, string(channel)))
+	var subscribers int
+	if reached != nil {
+		subscribers = int(*reached)
+	}
+	u.Ok("%s %s %s", verb, target, audienceNote(u, subscribers, reached != nil, string(channel)))
 	return 0
 }

@@ -372,15 +372,17 @@ func runYieldDelegate(u *launcher.UI, sess *launcher.Session, resourceID api.Res
 	// its focus names the resource or annotation the generation is about.
 	var gathered api.GatheredContext
 	if !annotationID.IsZero() {
-		complete, err := c.Gather.Annotation(resourceID, annotationID, api.GatherAnnotationOptions{}).Wait(c.Context())
+		complete, err := c.Gather.Annotation(resourceID, annotationID, &api.GatherAnnotationOptions{}).Wait(c.Context())
 		if err != nil {
 			return busFail(u, "yield --delegate (gather)", c.Refusal(err))
 		}
 		gathered = complete.Response
 	} else {
 		var err error
-		gathered, err = c.Gather.Resource(c.Context(), resourceID, api.GatherResourceRequestOptions{
-			Depth: gatherDefaultDepth, MaxResources: gatherDefaultMaxResources, IncludeContent: true, IncludeSummary: true,
+		depth, maxResources := gatherDefaultDepth, gatherDefaultMaxResources
+		includeContent, includeSummary := true, true
+		gathered, err = c.Gather.Resource(c.Context(), resourceID, &api.GatherResourceOptions{
+			Depth: &depth, MaxResources: &maxResources, IncludeContent: &includeContent, IncludeSummary: &includeSummary,
 		})
 		if err != nil {
 			return busFail(u, "yield --delegate (gather)", c.Refusal(err))
@@ -406,7 +408,7 @@ func runYieldDelegate(u *launcher.UI, sess *launcher.Session, resourceID api.Res
 		verb: "yield --delegate", doing: "Generating", failed: "Generation",
 		check: "xynolog browse " + resourceID.String(),
 	}
-	done, ok := follow(u, c, d, c.Yield.Delegate(params, 0))
+	done, ok := follow(u, c, d, c.Yield.Delegate(params, nil))
 	if !ok {
 		return 1
 	}
