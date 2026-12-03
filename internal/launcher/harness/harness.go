@@ -32,6 +32,33 @@ func Exe(name string) string {
 	return name
 }
 
+// ProtocolSpecs is Protocol's specs/src, in the checkout of the Protocol the
+// locked SDK's bundle records: build-tools' checkout-protocol.sh puts it at the
+// repository's .local/protocol, as make test and CI do. The error says it is
+// not there.
+func ProtocolSpecs() (string, error) {
+	_, here, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", fmt.Errorf("harness cannot say where its own source is")
+	}
+	specs := filepath.Join(filepath.Dir(here), "..", "..", "..", ".local", "protocol", "specs", "src")
+	if _, err := os.Stat(specs); err != nil {
+		return "", fmt.Errorf("Protocol is not checked out at %s: make test checks out the one the locked SDK's bundle records (build-tools/checkout-protocol.sh): %w", specs, err)
+	}
+	return specs, nil
+}
+
+// ProtocolSpec is the path of path under ProtocolSpecs. A test that reads
+// Protocol fails when it is not checked out.
+func ProtocolSpec(t testing.TB, path ...string) string {
+	t.Helper()
+	specs, err := ProtocolSpecs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(append([]string{specs}, path...)...)
+}
+
 // Says is what a stand-in program does when it is run.
 type Says struct {
 	// Out is a line it prints.

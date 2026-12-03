@@ -20,14 +20,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
+
 	"github.com/xynolog/sdk/go/api"
 )
 
-var controlSpecDir = filepath.Join("..", "..", "protocol", "specs", "src", "control")
-
 func readControlSpec(t *testing.T, name string, into any) {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(controlSpecDir, name))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "control", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,11 @@ func methodParams(t *testing.T) map[string]string {
 // file that states it. Its tables state none; an $id two files state is
 // refused.
 var controlSchemaIDs = sync.OnceValues(func() (map[string]string, error) {
-	names, err := filepath.Glob(filepath.Join(controlSpecDir, "*.json"))
+	specs, err := harness.ProtocolSpecs()
+	if err != nil {
+		return nil, err
+	}
+	names, err := filepath.Glob(filepath.Join(specs, "control", "*.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +492,7 @@ func TestEveryControlCodeIsUsed(t *testing.T) {
 			return true
 		})
 	}
-	text, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "errors", "codes.json"))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "errors", "codes.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +612,7 @@ func faultKindsOfSchemaFaults(t *testing.T) []string {
 // ones the launcher's schemaFaults says a fault for: a schema that grows a
 // keyword fails here, not as a fault nobody locates.
 func TestControlFaultKeywordsAreTheSchemas(t *testing.T) {
-	names, err := filepath.Glob(filepath.Join(controlSpecDir, "*.json"))
+	names, err := filepath.Glob(harness.ProtocolSpec(t, "control", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
+
 	"go.yaml.in/yaml/v3"
 )
 
@@ -28,7 +30,7 @@ type stackCase struct {
 
 func readCases(t *testing.T) []stackCase {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(repository, "protocol", "specs", "src", "stack", "cases.json"))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "stack", "cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

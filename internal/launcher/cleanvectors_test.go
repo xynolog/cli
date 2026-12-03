@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // A clean deletes a knowledge base's collections at the shared Qdrant by
@@ -15,7 +16,7 @@ import (
 // `collectionsNamed` does, and its words are the table's `collections`:
 // a table that grows a collection fails here until the clean deletes it too.
 func TestIndexCollectionsAreNamedAsTheTableNamesThem(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "vectors", "payload-cases.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, "vectors", "payload-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

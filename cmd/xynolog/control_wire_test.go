@@ -6,18 +6,19 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // controlAPIVersion: the version the spec's ApiVersion.json fixes.
 func controlAPIVersion(t *testing.T) string {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(repoRoot(), "protocol", "specs", "src", "control", "ApiVersion.json"))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "control", "ApiVersion.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

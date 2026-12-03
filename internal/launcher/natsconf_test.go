@@ -3,10 +3,11 @@ package launcher
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 
 	"github.com/nats-io/nats-server/v2/conf"
 )
@@ -55,7 +56,7 @@ func TestBrokerReadsItsKeptPairAsText(t *testing.T) {
 // refuses the publish of an emit the gateway accepted, and the emitter is told
 // the plane is down: a reply too large for the broker is never sent.
 func TestBrokerTakesTwiceTheLargestEmit(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "paths", "emit-on-bus.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, "paths", "emit-on-bus.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

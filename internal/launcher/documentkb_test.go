@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
+
 	"github.com/xynolog/sdk/go/api"
 )
 
@@ -17,7 +19,7 @@ import (
 // `kb`.
 func namesItsKB(t *testing.T, svc string) bool {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", svc, strings.ToUpper(svc[:1])+svc[1:]+"Config.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, svc, strings.ToUpper(svc[:1])+svc[1:]+"Config.json"))
 	if err != nil {
 		t.Fatalf("the %s's document has no schema: %v", svc, err)
 	}

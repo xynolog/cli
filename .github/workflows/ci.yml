@@ -105,6 +105,9 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/sdk-go-proxy
+      - name: Check out the Protocol the SDK bundle records, which the tests read
+        shell: bash
+        run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" .local/protocol
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -125,6 +128,9 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/sdk-go-proxy
+      - name: Check out the Protocol the SDK bundle records, which the tests read
+        shell: bash
+        run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" .local/protocol
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -163,6 +169,9 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/sdk-go-proxy
+      - name: Check out the Protocol the SDK bundle records, which the tests read
+        shell: bash
+        run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" .local/protocol
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

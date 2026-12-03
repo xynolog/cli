@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	launcher "github.com/xynolog/cli/internal/launcher"
+	"github.com/xynolog/cli/internal/launcher/harness"
 
 	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/bus"
@@ -126,7 +126,7 @@ func refusedNaming(t *testing.T, call string, result *mcp.CallToolResult, names 
 // `<namespace>.<method>`.
 func surfaceMethods(t *testing.T) map[string]bool {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join("..", "..", "..", "protocol", "specs", "src", "client", "surface.json"))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "client", "surface.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
