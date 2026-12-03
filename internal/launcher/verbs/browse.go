@@ -262,13 +262,12 @@ options:
 				retry:   fmt.Sprintf("xynolog browse --annotation %s --browser", annotation),
 			}
 		}
-		var subscribers int
-		var counted bool
+		var reached *int64
 		var err error
 		if annotation != "" {
-			subscribers, counted, err = c.Beckon.Click(c.Context(), aid)
+			reached, err = c.Beckon.Click(c.Context(), aid)
 		} else {
-			subscribers, counted, err = c.Beckon.OpenResource(c.Context(), rid)
+			reached, err = c.Beckon.OpenResource(c.Context(), rid)
 		}
 		if err != nil {
 			return busFail(u, "browse", c.Refusal(err))
@@ -277,10 +276,14 @@ options:
 		// was published and nobody was there. Probe only then — the happy path
 		// must not pay for an HTTP round trip it never reads, and an uncounted
 		// emit is not evidence of an empty room.
-		if counted && subscribers == 0 {
+		if reached != nil && *reached == 0 {
 			return nobodySaw(u, d, browserURL, launch)
 		}
-		u.Ok("Opened %s in the Browser %s", d.subject, audienceNote(u, subscribers, counted, string(d.channel)))
+		var subscribers int
+		if reached != nil {
+			subscribers = int(*reached)
+		}
+		u.Ok("Opened %s in the Browser %s", d.subject, audienceNote(u, subscribers, reached != nil, string(d.channel)))
 		return 0
 	}
 
@@ -358,7 +361,7 @@ options:
 		if entityType != "" {
 			filters.EntityType = &entityType
 		}
-		page, err := c.Browse.Resources(filters).Fresh(c.Context())
+		page, err := c.Browse.Resources(&filters).Fresh(c.Context())
 		if err != nil {
 			return busFail(u, "browse", c.Refusal(err))
 		}

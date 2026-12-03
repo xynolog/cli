@@ -184,15 +184,17 @@ options:
 	// traverses a graph, the annotation variant windows text around a mark.
 	var gathered api.GatheredContext
 	if annotationID != "" {
-		complete, err := c.Gather.Annotation(rid, aid, windowed(contextWindow)).Wait(c.Context())
+		options := windowed(contextWindow)
+		complete, err := c.Gather.Annotation(rid, aid, &options).Wait(c.Context())
 		if err != nil {
 			return busFail(u, "gather", c.Refusal(err))
 		}
 		gathered = complete.Response
 	} else {
 		var err error
-		gathered, err = c.Gather.Resource(c.Context(), rid, api.GatherResourceRequestOptions{
-			Depth: depth, MaxResources: maxResources, IncludeContent: !noContent, IncludeSummary: summary,
+		includeContent := !noContent
+		gathered, err = c.Gather.Resource(c.Context(), rid, &api.GatherResourceOptions{
+			Depth: &depth, MaxResources: &maxResources, IncludeContent: &includeContent, IncludeSummary: &summary,
 		})
 		if err != nil {
 			return busFail(u, "gather", c.Refusal(err))

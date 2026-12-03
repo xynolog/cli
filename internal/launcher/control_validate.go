@@ -161,7 +161,7 @@ func schemaFaults(root *jsonschema.ValidationError) []api.FieldFault {
 				add(location, "is more than one of the forms it can take, and must be exactly one")
 			}
 			return
-		case *kind.Const, *kind.Enum, *kind.Pattern, *kind.Minimum, *kind.MinLength, *kind.Not:
+		case *kind.Const, *kind.Enum, *kind.Pattern, *kind.Minimum, *kind.Maximum, *kind.MinLength, *kind.Not:
 			add(location, e.ErrorKind.LocalizedString(controlEnglish))
 		}
 		for _, cause := range e.Causes {

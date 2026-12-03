@@ -16,7 +16,6 @@ import (
 
 	launcher "github.com/xynolog/cli/internal/launcher"
 
-	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/api"
 )
 
@@ -55,12 +54,12 @@ var mcpHandlers = map[string]mcpHandler{
 		Search string `json:"search"`
 		api.ResourceSearchFilters
 	}) (mcpAnswer, error) {
-		found, err := call.client().Match.Resources(args.Search, args.ResourceSearchFilters).Fresh(ctx)
+		found, err := call.client().Match.Resources(args.Search, &args.ResourceSearchFilters).Fresh(ctx)
 		return mcpAnswer{structured: found}, err
 	}),
 
 	"browse_resources": handle(func(ctx context.Context, call mcpCall, args api.BrowseResourcesRequest) (mcpAnswer, error) {
-		listed, err := call.client().Browse.Resources(args).Fresh(ctx)
+		listed, err := call.client().Browse.Resources(&args).Fresh(ctx)
 		return mcpAnswer{structured: listed}, err
 	}),
 
@@ -96,7 +95,7 @@ var mcpHandlers = map[string]mcpHandler{
 		AnnotationId api.AnnotationId            `json:"annotationId"`
 		Options      api.GatherAnnotationOptions `json:"options"`
 	}) (mcpAnswer, error) {
-		gathered, err := call.client().Gather.Annotation(args.ResourceId, args.AnnotationId, args.Options).Wait(ctx)
+		gathered, err := call.client().Gather.Annotation(args.ResourceId, args.AnnotationId, &args.Options).Wait(ctx)
 		return mcpAnswer{structured: gathered}, err
 	}),
 
@@ -104,9 +103,15 @@ var mcpHandlers = map[string]mcpHandler{
 		ResourceId api.ResourceId                    `json:"resourceId"`
 		Options    *api.GatherResourceRequestOptions `json:"options"`
 	}) (mcpAnswer, error) {
-		options := xynolog.GatherResourceDefaults()
+		var options *api.GatherResourceOptions
 		if args.Options != nil {
-			options = *args.Options
+			depth, maxResources := args.Options.Depth, args.Options.MaxResources
+			includeContent, includeSummary := args.Options.IncludeContent, args.Options.IncludeSummary
+			options = &api.GatherResourceOptions{
+				Depth: &depth, MaxResources: &maxResources,
+				IncludeContent: &includeContent, IncludeSummary: &includeSummary,
+				ExcludeEntityTypes: args.Options.ExcludeEntityTypes,
+			}
 		}
 		gathered, err := call.client().Gather.Resource(ctx, args.ResourceId, options)
 		return mcpAnswer{structured: map[string]any{"context": gathered}}, err
@@ -168,11 +173,11 @@ var mcpHandlers = map[string]mcpHandler{
 		UseSemanticScoring *bool                       `json:"useSemanticScoring"`
 	}) (mcpAnswer, error) {
 		c := call.client()
-		gathered, err := c.Gather.Annotation(args.ResourceId, args.ReferenceId, args.Gather).Wait(ctx)
+		gathered, err := c.Gather.Annotation(args.ResourceId, args.ReferenceId, &args.Gather).Wait(ctx)
 		if err != nil {
 			return mcpAnswer{}, err
 		}
-		found, err := c.Match.Search(args.ResourceId, args.ReferenceId, gathered.Response, api.MatchSearchOptions{Limit: args.Limit, UseSemanticScoring: args.UseSemanticScoring}).Wait(ctx)
+		found, err := c.Match.Search(args.ResourceId, args.ReferenceId, gathered.Response, &api.MatchSearchOptions{Limit: args.Limit, UseSemanticScoring: args.UseSemanticScoring}).Wait(ctx)
 		return mcpAnswer{structured: found}, err
 	}),
 
@@ -206,7 +211,7 @@ var mcpHandlers = map[string]mcpHandler{
 		api.GenerationJobRequest
 	}) (mcpAnswer, error) {
 		c := call.client()
-		gathered, err := c.Gather.Annotation(args.ResourceId, args.AnnotationId, args.Gather).Wait(ctx)
+		gathered, err := c.Gather.Annotation(args.ResourceId, args.AnnotationId, &args.Gather).Wait(ctx)
 		if err != nil {
 			return mcpAnswer{}, err
 		}
@@ -221,7 +226,7 @@ var mcpHandlers = map[string]mcpHandler{
 			return mcpAnswer{}, err
 		}
 		params.Context = gathered.Response
-		done, err := followDelegation(ctx, call, c.Yield.Delegate(params, 0))
+		done, err := followDelegation(ctx, call, c.Yield.Delegate(params, nil))
 		return mcpAnswer{structured: done}, err
 	}),
 
@@ -277,8 +282,8 @@ var mcpHandlers = map[string]mcpHandler{
 		AnnotationId *api.AnnotationId `json:"annotationId"`
 		ResourceId   api.ResourceId    `json:"resourceId"`
 	}) (mcpAnswer, error) {
-		reached, counted, err := call.client().Beckon.Attention(ctx, args.ResourceId, args.AnnotationId)
-		if err != nil || !counted {
+		reached, err := call.client().Beckon.Attention(ctx, args.ResourceId, args.AnnotationId)
+		if err != nil || reached == nil {
 			return mcpAnswer{structured: map[string]any{}}, err
 		}
 		return mcpAnswer{structured: map[string]any{"reached": reached}}, nil
