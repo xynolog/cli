@@ -9,7 +9,7 @@ import (
 
 func TestWorkloadStatusUsesHealthyServicesAndAvailableReadings(t *testing.T) {
 	completed, failed := 10, 3
-	service := func(role string, healthy bool) api.ServiceStatus {
+	service := func(role api.ServiceRole, healthy bool) api.ServiceStatus {
 		return api.ServiceStatus{Role: role, Healthy: healthy}
 	}
 
@@ -55,7 +55,7 @@ xynolog_job_queue_size{job="xynolog-dispatcher",job_status="running",xynolog_kb=
 }
 
 func TestWorkloadStatusOmitsUnavailableReadings(t *testing.T) {
-	service := func(role string, healthy bool) api.ServiceStatus {
+	service := func(role api.ServiceRole, healthy bool) api.ServiceStatus {
 		return api.ServiceStatus{Role: role, Healthy: healthy}
 	}
 

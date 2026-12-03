@@ -1171,7 +1171,7 @@ type knownRoot struct {
 	path string
 	// current: how this command's directory selects it — "cwd" standing in
 	// it, "xynolog-root" by XYNOLOG_ROOT — or "" when it does not.
-	current api.RootCurrent
+	current api.LocalRootCurrent
 	running bool
 	// entry: its registry row; nil when it is not registered.
 	entry *rootEntry

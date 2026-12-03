@@ -127,7 +127,7 @@ func workloadStatus(v stackView, did string, services []api.ServiceStatus, reado
 
 func serviceHealthy(services []api.ServiceStatus, role string) bool {
 	for _, service := range services {
-		if service.Role == role {
+		if service.Role == api.ServiceRole(role) {
 			return service.Healthy
 		}
 	}
@@ -232,7 +232,7 @@ func groupOf(role string) api.ServiceGroup {
 // counted: whether its health is its knowledge base's; serves: the knowledge
 // bases a shared service serves.
 func serviceStatus(r statusRow, group api.ServiceGroup, counted bool, serves []string) api.ServiceStatus {
-	s := api.ServiceStatus{Role: r.role, Group: group, Product: stated(r.product), Healthy: r.healthy, Counted: counted, Serves: listed(serves)}
+	s := api.ServiceStatus{Role: api.ServiceRole(r.role), Group: group, Product: stated(r.product), Healthy: r.healthy, Counted: counted, Serves: listed(serves)}
 	if r.unconfigured {
 		s.State = "not-configured"
 		return s

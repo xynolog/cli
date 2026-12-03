@@ -130,20 +130,28 @@ func controlRootsList(req *controlRequest, u *UI) (any, *controlFailure) {
 	if warning != nil {
 		out.Warnings = &[]string{warning.Error()}
 	}
+	members := []api.RootMember{}
 	for _, r := range known {
-		out.Roots = append(out.Roots, r.control())
+		members = append(members, r.control())
 	}
 	codespaces, _ := knownCodespaces(codespaceStacks(ss))
 	for _, c := range codespaces {
-		out.Roots = append(out.Roots, c.control())
+		members = append(members, c.control())
+	}
+	for _, member := range members {
+		var root api.Root
+		if err := root.From(member); err != nil {
+			u.Fail("A root does not encode: %v", err)
+			return nil, failed(u, api.ControlErrorCodeFailed)
+		}
+		out.Roots = append(out.Roots, root)
 	}
 	return out, nil
 }
 
 // control: r as roots.list states it.
-func (r *knownRoot) control() api.Root {
-	path, present := r.path, !r.missing
-	root := api.Root{Placement: api.KbPlacementLocal, Path: &path, Present: &present,
+func (r *knownRoot) control() api.LocalRoot {
+	root := api.LocalRoot{Path: r.path, Present: !r.missing,
 		Current: stated(r.current), Registered: r.entry != nil, Running: r.running,
 		Did: stated(r.did), SiteName: stated(r.siteName), Config: stated(r.config)}
 	if r.identityErr != nil {
@@ -152,17 +160,17 @@ func (r *knownRoot) control() api.Root {
 	if r.entry != nil && !r.entry.LastUsed.IsZero() {
 		root.LastUsed = stated(r.entry.LastUsed.UTC().Format(time.RFC3339))
 	}
-	if present {
+	if root.Present {
 		root.Configs = listed(stack.InferenceNames(r.path))
 	}
 	return root
 }
 
 // control: c as roots.list states it.
-func (c knownCodespace) control() api.Root {
+func (c knownCodespace) control() api.CodespaceRoot {
 	cs := c.stack.Codespace
-	root := api.Root{Placement: api.KbPlacementCodespace, Running: true,
-		Repo: stated(cs.Repo), Codespace: stated(cs.Name), Did: stated(c.stack.KBDid), CodespaceState: stated(c.state)}
+	root := api.CodespaceRoot{Running: true,
+		Repo: cs.Repo, Codespace: cs.Name, Did: stated(c.stack.KBDid), CodespaceState: stated(c.state)}
 	if cs.ForwardPort != 0 {
 		port, forwarded, reachable := cs.ForwardPort, c.forwarded, c.reachable
 		root.ForwardPort, root.Forwarded, root.Reachable = &port, &forwarded, &reachable
@@ -604,10 +612,14 @@ func controlLogsFollow(req *controlRequest, u *UI) (any, *controlFailure) {
 	// request takes its turn meanwhile.
 	req.endTurn()
 	followLogs(req.ctx, src, func(service, stream, line string) {
-		req.server.notify(req, "notifications/log", api.LogRecord{RequestId: req.id, Service: service, Stream: api.OutputStream(stream),
+		req.server.notify(req, "notifications/log", api.LogRecord{RequestId: req.id, Service: api.ServiceRole(service), Stream: api.OutputStream(stream),
 			Line: scrubSecrets(line), ReceivedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 	})
-	return api.LogsFollowResult{Services: src.follow}, nil
+	followed := make([]api.ServiceRole, len(src.follow))
+	for i, service := range src.follow {
+		followed[i] = api.ServiceRole(service)
+	}
+	return api.LogsFollowResult{Services: followed}, nil
 }
 
 func controlSettingsList(req *controlRequest, u *UI) (any, *controlFailure) {
