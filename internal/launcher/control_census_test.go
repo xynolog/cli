@@ -401,18 +401,6 @@ func TestControlRuntimesAreTheLaunchers(t *testing.T) {
 	}
 }
 
-// The groups ServiceGroup.json names are the launcher's serviceGroups, in its
-// order.
-func TestControlServiceGroupsAreTheLaunchers(t *testing.T) {
-	var groups []string
-	for _, g := range serviceGroups {
-		groups = append(groups, string(g.name))
-	}
-	if got := schemaEnum(t, "ServiceGroup.json"); !slices.Equal(got, groups) {
-		t.Errorf("ServiceGroup.json names %v; the launcher's groups are %v", got, groups)
-	}
-}
-
 // Each thing a setting can apply to, as Setting.json names it, is what some
 // setting of the settings table applies to.
 func TestControlSettingsApplyAsTheTableSays(t *testing.T) {

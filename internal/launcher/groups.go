@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/api"
 )
 
@@ -22,19 +23,19 @@ type serviceGroup struct {
 // base runs its own of the others.
 func (g serviceGroup) shared() bool { return slices.ContainsFunc(g.roles, sharedRole) }
 
-// serviceGroups: every role, each in one group. A knowledge base is its
-// record and its index. The issuer signs every knowledge base's accounts in,
-// each in a realm of its own. The knowledge workers are where people and
-// agents work on it. The providers serve every knowledge base its models, and
-// the telemetry watches them all.
-var serviceGroups = []serviceGroup{
-	{api.ServiceGroupRecord, []string{"gateway", "archivist", "dispatcher", "messaging"}},
-	{api.ServiceGroupIndex, []string{"librarian", "smelter", "weaver", "graph", "vectors"}},
-	{api.ServiceGroupIssuer, []string{"identity", "identity-store"}},
-	{api.ServiceGroupKnowledgeWorkers, []string{"browser", "worker"}},
-	{api.ServiceGroupProviders, []string{"inference", "embedding"}},
-	{api.ServiceGroupTelemetry, []string{"collector", "traces", "metrics"}},
-}
+// serviceGroups: every role, each in one group, as Protocol's
+// control/service-groups.json states them (xynolog.ControlServiceGroups).
+var serviceGroups = func() []serviceGroup {
+	groups := make([]serviceGroup, len(xynolog.ControlServiceGroups.Groups))
+	for i, g := range xynolog.ControlServiceGroups.Groups {
+		roles := make([]string, len(g.Roles))
+		for j, role := range g.Roles {
+			roles[j] = string(role)
+		}
+		groups[i] = serviceGroup{g.Group, roles}
+	}
+	return groups
+}()
 
 // groupNamed: the group called name, as --group takes it.
 func groupNamed(name string) (serviceGroup, bool) {
