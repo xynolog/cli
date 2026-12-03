@@ -176,6 +176,7 @@ function fieldFaults(error: ErrorObject): ControlFieldFault[] {
     case 'enum':
     case 'pattern':
     case 'minimum':
+    case 'maximum':
     case 'minLength':
     case 'not':
       return [{ field: error.instancePath, message: ajvMessage(error) }];
