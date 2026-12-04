@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 
 	"github.com/xynolog/sdk/go/api"
 )
@@ -99,7 +100,7 @@ type requestCase struct {
 // Each case of protocol/specs/src/control/request-cases.json: the line, sent
 // to the launcher's codec, is answered as the case says.
 func TestControlRequestCases(t *testing.T) {
-	text, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "control", "request-cases.json"))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "control", "request-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

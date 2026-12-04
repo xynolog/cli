@@ -65,12 +65,9 @@ check-generated:
 	bash scripts/generated.sh check
 
 ##@ Verify
-## test: The Go test suite
+## test: The Go test suite, reading the Protocol the locked SDK's bundle records, checked out at .local/protocol
 test:
-	@test -f protocol/specs/src/control/methods.json || { \
-	  echo 'Protocol specs are missing. Clone with --recurse-submodules or run: git submodule update --init --recursive' >&2; \
-	  exit 1; \
-	}
+	bash build-tools/checkout-protocol.sh "$$(bash build-tools/prepare-sdk-artifacts.sh go)" .local/protocol
 	bash scripts/run-go-with-sdk.sh test ./...
 
 ## vet: go vet across every package

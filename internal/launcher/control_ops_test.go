@@ -155,6 +155,40 @@ func TestControlRootsListOfABareMachine(t *testing.T) {
 	}
 }
 
+// A registered clone is listed as Protocol's local root, stating its path and
+// that its directory is gone, and a recorded codespace stack as its codespace
+// root, stating its repository and codespace: each the member its placement
+// tells apart, as the answer's schema holds it.
+func TestControlRootsListStatesEachRootAsItsPlacementsMember(t *testing.T) {
+	onBareMachine(t)
+	if err := writeRoots(rootsRegistry{Roots: []rootEntry{{Path: "/kb/gone", Did: "did:web:example.org:gone"}}}); err != nil {
+		t.Fatal(err)
+	}
+	saveStackSet(&StackSet{Stacks: map[string]*StackState{
+		"codespace:owner/kb": {KBDid: "did:web:example.org:kb", Codespace: &codespacePlacement{Name: "cs-1", Repo: "owner/kb"}, Services: map[string]ServiceState{}},
+	}})
+	answer, _ := answered(t, "roots.list", `{}`)
+	var list api.RootsListResult
+	resultOf(t, answer, &list)
+	if len(list.Roots) != 2 {
+		t.Fatalf("roots.list = %s, want the clone and the codespace", answer.Result)
+	}
+	local, err := list.Roots[0].Member()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := local.(api.LocalRoot); !ok || got.Placement != api.LocalRootPlacementLocal || got.Path != "/kb/gone" || got.Present || !got.Registered {
+		t.Errorf("the clone is listed as %#v, want a registered local root at /kb/gone whose directory is gone", local)
+	}
+	codespace, err := list.Roots[1].Member()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := codespace.(api.CodespaceRoot); !ok || got.Placement != api.CodespaceRootPlacementCodespace || got.Repo != "owner/kb" || got.Codespace != "cs-1" || !got.Running {
+		t.Errorf("the codespace is listed as %#v, want a running codespace root of owner/kb in cs-1", codespace)
+	}
+}
+
 // Signing out with no stack recorded ends nothing, and is no failure.
 func TestControlAuthLogoutWithNoStack(t *testing.T) {
 	onBareMachine(t)

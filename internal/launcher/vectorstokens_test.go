@@ -7,10 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 
 	xynolog "github.com/xynolog/sdk/go"
 )
@@ -19,7 +20,7 @@ import (
 // protocol/specs/src/vectors/token-cases.json states: a JWT signed by HS256
 // with the Qdrant's key, whose claims are the case's and no others.
 func TestVectorsTokensAreMintedAsTheTableStates(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "vectors", "token-cases.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, "vectors", "token-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

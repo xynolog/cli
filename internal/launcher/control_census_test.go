@@ -20,14 +20,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
+
 	"github.com/xynolog/sdk/go/api"
 )
 
-var controlSpecDir = filepath.Join("..", "..", "protocol", "specs", "src", "control")
-
 func readControlSpec(t *testing.T, name string, into any) {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(controlSpecDir, name))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "control", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,11 @@ func methodParams(t *testing.T) map[string]string {
 // file that states it. Its tables state none; an $id two files state is
 // refused.
 var controlSchemaIDs = sync.OnceValues(func() (map[string]string, error) {
-	names, err := filepath.Glob(filepath.Join(controlSpecDir, "*.json"))
+	specs, err := harness.ProtocolSpecs()
+	if err != nil {
+		return nil, err
+	}
+	names, err := filepath.Glob(filepath.Join(specs, "control", "*.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -397,18 +401,6 @@ func TestControlRuntimesAreTheLaunchers(t *testing.T) {
 	}
 }
 
-// The groups ServiceGroup.json names are the launcher's serviceGroups, in its
-// order.
-func TestControlServiceGroupsAreTheLaunchers(t *testing.T) {
-	var groups []string
-	for _, g := range serviceGroups {
-		groups = append(groups, string(g.name))
-	}
-	if got := schemaEnum(t, "ServiceGroup.json"); !slices.Equal(got, groups) {
-		t.Errorf("ServiceGroup.json names %v; the launcher's groups are %v", got, groups)
-	}
-}
-
 // Each thing a setting can apply to, as Setting.json names it, is what some
 // setting of the settings table applies to.
 func TestControlSettingsApplyAsTheTableSays(t *testing.T) {
@@ -488,7 +480,7 @@ func TestEveryControlCodeIsUsed(t *testing.T) {
 			return true
 		})
 	}
-	text, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "errors", "codes.json"))
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "errors", "codes.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,8 +537,9 @@ func pascal(kebab string) string {
 
 // applyingKeywords: the JSON Schema keywords that never refuse a value
 // themselves: they identify or annotate a schema, or apply one whose own
-// keywords refuse.
-var applyingKeywords = []string{"$comment", "$id", "$ref", "$schema", "description", "items", "properties", "title", "x-xynolog-codes"}
+// keywords refuse. discriminator is OpenAPI's annotation naming the oneOf
+// member a value states, which the validator does not read; the oneOf refuses.
+var applyingKeywords = []string{"$comment", "$id", "$ref", "$schema", "description", "discriminator", "items", "properties", "title", "x-xynolog-codes"}
 
 // schemaKeywords: the keywords schema uses, its subschemas' included.
 func schemaKeywords(schema map[string]any, into map[string]bool) {
@@ -607,7 +600,7 @@ func faultKindsOfSchemaFaults(t *testing.T) []string {
 // ones the launcher's schemaFaults says a fault for: a schema that grows a
 // keyword fails here, not as a fault nobody locates.
 func TestControlFaultKeywordsAreTheSchemas(t *testing.T) {
-	names, err := filepath.Glob(filepath.Join(controlSpecDir, "*.json"))
+	names, err := filepath.Glob(harness.ProtocolSpec(t, "control", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

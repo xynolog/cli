@@ -2556,7 +2556,7 @@ func TestEachServiceIsHandedItsOwnTokenToTheSharedQdrant(t *testing.T) {
 // compact JSON.
 func tokenClaimsByKB(t *testing.T) map[string]map[string]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "vectors", "token-cases.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, "vectors", "token-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4136,7 +4136,7 @@ const (
 // them.
 func plantIndex(t *testing.T, s *scenario, did string) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "vectors", "payload-cases.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, "vectors", "payload-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

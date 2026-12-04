@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/xynolog/sdk/go/api"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
 	"github.com/xynolog/cli/internal/launcher/stack"
 )
 
@@ -110,7 +110,7 @@ func TestWeaverDocumentNamesTheGraphPassword(t *testing.T) {
 // A knowledge base's graph is in the database named as every case of
 // protocol/specs/src/graph/database-cases.json names it.
 func TestTheGraphDatabaseIsNamedAsTheTableNamesIt(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "protocol", "specs", "src", "graph", "database-cases.json"))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, "graph", "database-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

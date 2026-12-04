@@ -19,14 +19,13 @@ import (
 
 	launcher "github.com/xynolog/cli/internal/launcher"
 	"github.com/xynolog/cli/internal/launcher/harness"
-
 	"github.com/xynolog/sdk/go/api"
 	"github.com/xynolog/sdk/go/bus"
 )
 
 func specFile(t *testing.T, path ...string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "..", "protocol", "specs", "src"}, path...)...))
+	b, err := os.ReadFile(harness.ProtocolSpec(t, path...))
 	if err != nil {
 		t.Fatal(err)
 	}
