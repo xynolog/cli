@@ -51,4 +51,4 @@ nfpms:
     license: Apache-2.0
     formats: [deb, rpm]
     dependencies: [git]
-    builds: [xynolog]
+    ids: [xynolog]
