@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -30,6 +31,8 @@ type controlSchemas struct {
 func compileControlSchemas() (*controlSchemas, error) {
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.AssertVocabs()
+	compiler.RegisterVocabulary(codesVocabulary)
 	for id, text := range controlSchemaFiles {
 		document, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
 		if err != nil {
@@ -53,6 +56,53 @@ func compileControlSchemas() (*controlSchemas, error) {
 		}
 	}
 	return s, nil
+}
+
+// codesVocabulary: Protocol's x-xynolog-codes, which names the vocabularies of
+// errors/codes.json a schema's text is a code of. Its URL is only the name the
+// compiler keeps it by: no metaschema names it.
+var codesVocabulary = &jsonschema.Vocabulary{
+	URL: "x-xynolog-codes",
+	Compile: func(_ *jsonschema.CompilerContext, schema map[string]any) (jsonschema.SchemaExt, error) {
+		value, ok := schema["x-xynolog-codes"]
+		if !ok {
+			return nil, nil
+		}
+		names, ok := value.([]any)
+		if !ok {
+			return nil, fmt.Errorf("x-xynolog-codes is %v, not a list of vocabularies", value)
+		}
+		held := &codeOf{}
+		for _, name := range names {
+			vocabulary, isName := name.(string)
+			codes, known := api.CodeVocabularies[vocabulary]
+			if !isName || !known {
+				return nil, fmt.Errorf("x-xynolog-codes names %v, which is no vocabulary of errors/codes.json", name)
+			}
+			held.vocabularies = append(held.vocabularies, vocabulary)
+			held.codes = append(held.codes, codes...)
+		}
+		return held, nil
+	},
+}
+
+// codeOf: a text held to be a code of vocabularies.
+type codeOf struct{ vocabularies, codes []string }
+
+func (c *codeOf) Validate(ctx *jsonschema.ValidatorContext, v any) {
+	if code, ok := v.(string); ok && !slices.Contains(c.codes, code) {
+		ctx.AddError(&notACode{vocabularies: c.vocabularies})
+	}
+}
+
+// notACode: the fault of a text that is no code of the vocabularies its
+// schema's x-xynolog-codes names.
+type notACode struct{ vocabularies []string }
+
+func (*notACode) KeywordPath() []string { return []string{"x-xynolog-codes"} }
+
+func (k *notACode) LocalizedString(p *message.Printer) string {
+	return p.Sprintf("is no code of %s", strings.Join(k.vocabularies, " or "))
 }
 
 func (s *controlSchemas) schema(id string) (*jsonschema.Schema, error) {
@@ -161,7 +211,7 @@ func schemaFaults(root *jsonschema.ValidationError) []api.FieldFault {
 				add(location, "is more than one of the forms it can take, and must be exactly one")
 			}
 			return
-		case *kind.Const, *kind.Enum, *kind.Pattern, *kind.Minimum, *kind.Maximum, *kind.MinLength, *kind.Not:
+		case *kind.Const, *kind.Enum, *kind.Pattern, *kind.Minimum, *kind.Maximum, *kind.MinLength, *kind.Not, *notACode:
 			add(location, e.ErrorKind.LocalizedString(controlEnglish))
 		}
 		for _, cause := range e.Causes {

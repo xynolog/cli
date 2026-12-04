@@ -539,7 +539,7 @@ func pascal(kebab string) string {
 // themselves: they identify or annotate a schema, or apply one whose own
 // keywords refuse. discriminator is OpenAPI's annotation naming the oneOf
 // member a value states, which the validator does not read; the oneOf refuses.
-var applyingKeywords = []string{"$comment", "$id", "$ref", "$schema", "description", "discriminator", "items", "properties", "title", "x-xynolog-codes"}
+var applyingKeywords = []string{"$comment", "$id", "$ref", "$schema", "description", "discriminator", "items", "properties", "title"}
 
 // schemaKeywords: the keywords schema uses, its subschemas' included.
 func schemaKeywords(schema map[string]any, into map[string]bool) {
@@ -562,8 +562,9 @@ func schemaKeywords(schema map[string]any, into map[string]bool) {
 	}
 }
 
-// faultKindsOfSchemaFaults: the kind.X types schemaFaults's type switch
-// names, each as the keyword it is the fault of.
+// faultKindsOfSchemaFaults: the types schemaFaults's type switch names, each
+// as the keyword it is the fault of: kind.X's is x's name, and a fault type of
+// the launcher's own states its keyword in its KeywordPath.
 func faultKindsOfSchemaFaults(t *testing.T) []string {
 	f, err := parser.ParseFile(gotoken.NewFileSet(), "control_validate.go", nil, 0)
 	if err != nil {
@@ -583,10 +584,16 @@ func faultKindsOfSchemaFaults(t *testing.T) []string {
 			for _, expr := range clause.List {
 				star, ok := expr.(*ast.StarExpr)
 				if !ok {
-					t.Fatalf("schemaFaults has a case that is no *kind type: %T", expr)
+					t.Fatalf("schemaFaults has a case that is no pointer type: %T", expr)
 				}
-				name := star.X.(*ast.SelectorExpr).Sel.Name
-				keywords = append(keywords, strings.ToLower(name[:1])+name[1:])
+				switch typ := star.X.(type) {
+				case *ast.SelectorExpr:
+					keywords = append(keywords, strings.ToLower(typ.Sel.Name[:1])+typ.Sel.Name[1:])
+				case *ast.Ident:
+					keywords = append(keywords, keywordPathOf(t, f, typ.Name))
+				default:
+					t.Fatalf("schemaFaults has a case of %T", typ)
+				}
 			}
 			return true
 		})
@@ -594,6 +601,33 @@ func faultKindsOfSchemaFaults(t *testing.T) []string {
 	})
 	sort.Strings(keywords)
 	return keywords
+}
+
+// keywordPathOf: the keyword the launcher's fault type typ states, as the one
+// string its KeywordPath method returns.
+func keywordPathOf(t *testing.T, f *ast.File, typ string) string {
+	t.Helper()
+	for _, decl := range f.Decls {
+		method, ok := decl.(*ast.FuncDecl)
+		if !ok || method.Name.Name != "KeywordPath" || method.Recv == nil {
+			continue
+		}
+		receiver, ok := method.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok || receiver.X.(*ast.Ident).Name != typ {
+			continue
+		}
+		returned := method.Body.List[0].(*ast.ReturnStmt).Results[0].(*ast.CompositeLit)
+		if len(returned.Elts) != 1 {
+			t.Fatalf("%s's KeywordPath names %d keywords, not one", typ, len(returned.Elts))
+		}
+		keyword, err := strconv.Unquote(returned.Elts[0].(*ast.BasicLit).Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keyword
+	}
+	t.Fatalf("%s, a case of schemaFaults, has no KeywordPath method", typ)
+	return ""
 }
 
 // The keywords that can refuse a value in the control schemas are exactly the
