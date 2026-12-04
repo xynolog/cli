@@ -3,7 +3,7 @@ package launcher
 // control_validate.go — every control message, held to its schema: a request's
 // params before anything is done with them, and each result, error and
 // notification before it is sent. The schemas are protocol/specs/src/control's
-// own text, generated into control_schemas_gen.go.
+// own text, as the Go SDK's schematexts carries it.
 
 import (
 	"bytes"
@@ -17,6 +17,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/control"
+	"github.com/xynolog/sdk/go/schematexts"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -33,7 +35,7 @@ func compileControlSchemas() (*controlSchemas, error) {
 	compiler.DefaultDraft(jsonschema.Draft2020)
 	compiler.AssertVocabs()
 	compiler.RegisterVocabulary(codesVocabulary)
-	for id, text := range controlSchemaFiles {
+	for id, text := range schematexts.ControlSchemas {
 		document, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", id, err)
@@ -43,12 +45,12 @@ func compileControlSchemas() (*controlSchemas, error) {
 		}
 	}
 	s := &controlSchemas{compiler: compiler, compiled: map[string]*jsonschema.Schema{}}
-	ids := []string{controlErrorDataSchema}
-	for _, m := range controlMethods {
-		ids = append(ids, m.params, m.result)
+	ids := []string{control.ErrorDataSchema}
+	for _, m := range control.Methods {
+		ids = append(ids, m.ParamsSchema, m.ResultSchema)
 	}
-	for _, n := range controlNotifications {
-		ids = append(ids, n.params)
+	for _, n := range control.Notifications {
+		ids = append(ids, n.ParamsSchema)
 	}
 	for _, id := range ids {
 		if _, err := s.schema(id); err != nil {
@@ -122,30 +124,30 @@ func (s *controlSchemas) schema(id string) (*jsonschema.Schema, error) {
 // checkParams: a request's params refused, or nil: not an object, written to a
 // version this launcher does not speak, or not what the method's schema
 // admits.
-func (s *controlSchemas) checkParams(method controlMethod, params json.RawMessage) *controlFailure {
+func (s *controlSchemas) checkParams(method control.MethodRow, params json.RawMessage) *controlFailure {
 	invalid := func(message string, fields []api.FieldFault) *controlFailure {
 		return &controlFailure{code: api.ControlErrorCodeInvalidParams, message: message, fields: fields, rpcCode: api.ControlRpcCodeInvalidParams}
 	}
 	trimmed := bytes.TrimSpace(params)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return invalid(method.name+"'s params are an object", []api.FieldFault{{Field: "", Message: "is not an object"}})
+		return invalid(method.Name+"'s params are an object", []api.FieldFault{{Field: "", Message: "is not an object"}})
 	}
 	var stated struct {
 		APIVersion *json.RawMessage `json:"apiVersion"`
 	}
 	if err := json.Unmarshal(trimmed, &stated); err != nil {
-		return invalid(method.name+"'s params are not JSON: "+err.Error(), nil)
+		return invalid(method.Name+"'s params are not JSON: "+err.Error(), nil)
 	}
 	if stated.APIVersion != nil {
 		var version string
-		if json.Unmarshal(*stated.APIVersion, &version) == nil && version != controlAPIVersion {
+		if json.Unmarshal(*stated.APIVersion, &version) == nil && version != string(api.ApiVersionControlXynologOrgV1alpha1) {
 			return &controlFailure{code: api.ControlErrorCodeUnsupportedApiVersion, rpcCode: api.ControlRpcCodeInvalidParams,
-				message:   fmt.Sprintf("this launcher speaks %s, not %s", controlAPIVersion, version),
-				supported: []string{controlAPIVersion}}
+				message:   fmt.Sprintf("this launcher speaks %s, not %s", api.ApiVersionControlXynologOrgV1alpha1, version),
+				supported: []string{string(api.ApiVersionControlXynologOrgV1alpha1)}}
 		}
 	}
-	if fault := s.check(method.params, trimmed); fault != nil {
-		return invalid(method.name+"'s params: "+fault.message, fault.fields)
+	if fault := s.check(method.ParamsSchema, trimmed); fault != nil {
+		return invalid(method.Name+"'s params: "+fault.message, fault.fields)
 	}
 	return nil
 }

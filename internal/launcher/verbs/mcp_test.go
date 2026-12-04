@@ -9,7 +9,6 @@ package verbs
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"reflect"
 	"slices"
 	"sort"
@@ -20,10 +19,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	launcher "github.com/xynolog/cli/internal/launcher"
-	"github.com/xynolog/cli/internal/launcher/harness"
 
 	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/bus"
+	"github.com/xynolog/sdk/go/mcptools"
 	"github.com/xynolog/sdk/go/xynologtest"
 )
 
@@ -122,72 +121,6 @@ func refusedNaming(t *testing.T, call string, result *mcp.CallToolResult, names 
 	}
 }
 
-// surfaceMethods is every method of protocol/specs/src/client/surface.json, as
-// `<namespace>.<method>`.
-func surfaceMethods(t *testing.T) map[string]bool {
-	t.Helper()
-	text, err := os.ReadFile(harness.ProtocolSpec(t, "client", "surface.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var surface struct {
-		Namespaces []struct {
-			Namespace string `json:"namespace"`
-			Methods   []struct {
-				Method string `json:"method"`
-			} `json:"methods"`
-		} `json:"namespaces"`
-	}
-	if err := json.Unmarshal(text, &surface); err != nil {
-		t.Fatal(err)
-	}
-	methods := map[string]bool{}
-	for _, namespace := range surface.Namespaces {
-		for _, method := range namespace.Methods {
-			methods[namespace.Namespace+"."+method.Method] = true
-		}
-	}
-	return methods
-}
-
-// Every method of the SDK's surface is called by a tool or left out with its
-// reason, never both, and every method a tool calls or the list leaves out is
-// one of the surface's.
-func TestMCPToolsCensus(t *testing.T) {
-	document, err := mcpDocument()
-	if err != nil {
-		t.Fatal(err)
-	}
-	surface := surfaceMethods(t)
-	calledBy := map[string]string{}
-	for _, tool := range document.Tools {
-		for _, method := range tool.Calls {
-			if !surface[method] {
-				t.Errorf("%s calls %s, which surface.json has no row for", tool.Name, method)
-			}
-			if reason, left := document.LeftOut[method]; left {
-				t.Errorf("%s calls %s, which the list also leaves out (%q)", tool.Name, method, reason)
-			}
-			calledBy[method] = tool.Name
-		}
-	}
-	for method, reason := range document.LeftOut {
-		if !surface[method] {
-			t.Errorf("the list leaves out %s, which surface.json has no row for", method)
-		}
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("the list leaves out %s with no reason", method)
-		}
-	}
-	for method := range surface {
-		_, called := calledBy[method]
-		_, left := document.LeftOut[method]
-		if !called && !left {
-			t.Errorf("%s is called by no tool, and the list gives no reason for leaving it out", method)
-		}
-	}
-}
-
 // argumentNames is the JSON names of a tool's argument type's fields, those
 // of an embedded generated type among them.
 func argumentNames(of reflect.Type) []string {
@@ -207,12 +140,8 @@ func argumentNames(of reflect.Type) []string {
 // Every tool has its work, and every work its tool; each work reads exactly
 // the arguments its tool's input schema names, kb aside.
 func TestMCPHandlersAreTheTools(t *testing.T) {
-	document, err := mcpDocument()
-	if err != nil {
-		t.Fatal(err)
-	}
 	tools := map[string]bool{}
-	for _, tool := range document.Tools {
+	for _, tool := range mcptools.Tools {
 		tools[tool.Name] = true
 		handler, has := mcpHandlers[tool.Name]
 		if !has {
@@ -222,7 +151,7 @@ func TestMCPHandlersAreTheTools(t *testing.T) {
 		var input struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 		}
-		if err := json.Unmarshal(tool.Input, &input); err != nil {
+		if err := json.Unmarshal([]byte(tool.Input), &input); err != nil {
 			t.Fatal(err)
 		}
 		var schema []string
@@ -237,8 +166,8 @@ func TestMCPHandlersAreTheTools(t *testing.T) {
 		if !slices.Equal(schema, read) {
 			t.Errorf("%s's schema names %v, and its work reads %v", tool.Name, schema, read)
 		}
-		if _, takesKb := input.Properties["kb"]; takesKb != tool.takesKb() {
-			t.Errorf("%s calls %v, and its schema's kb is %v", tool.Name, tool.Calls, takesKb)
+		if _, hasKb := input.Properties["kb"]; hasKb != takesKb(tool) {
+			t.Errorf("%s calls %v, and its schema's kb is %v", tool.Name, tool.Calls, hasKb)
 		}
 	}
 	for name := range mcpHandlers {
@@ -258,21 +187,17 @@ func TestMCPToolsAreListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := mcpDocument()
-	if err != nil {
-		t.Fatal(err)
+	if len(listed.Tools) != len(mcptools.Tools) {
+		t.Fatalf("listed %d tools, want %d", len(listed.Tools), len(mcptools.Tools))
 	}
-	if len(listed.Tools) != len(document.Tools) {
-		t.Fatalf("listed %d tools, want %d", len(listed.Tools), len(document.Tools))
-	}
-	byName := map[string]mcpTool{}
-	for _, tool := range document.Tools {
+	byName := map[string]mcptools.Tool{}
+	for _, tool := range mcptools.Tools {
 		byName[tool.Name] = tool
 	}
 	for _, tool := range listed.Tools {
 		want, known := byName[tool.Name]
 		if !known {
-			t.Errorf("tools/list gives %s, which is no tool of the document", tool.Name)
+			t.Errorf("tools/list gives %s, which is no tool of mcptools.Tools", tool.Name)
 			continue
 		}
 		if tool.Title != want.Title || tool.Description != want.Description {

@@ -16,6 +16,7 @@ import (
 	"slices"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // indexCollectionWords: the words of a knowledge base's collections, as
@@ -42,7 +43,7 @@ func onSharedVectors(kbDir string) (bool, error) {
 	if kbDir == "" {
 		return true, nil
 	}
-	index, err := stack.Read[stack.KnowledgeIndex](filepath.Join(kbDir, stack.Dir, stack.KnowledgeIndexFile), "KnowledgeIndex")
+	index, err := stack.Read[api.KnowledgeIndex](filepath.Join(kbDir, stack.Dir, stack.KnowledgeIndexFile), "KnowledgeIndex")
 	if err != nil {
 		return false, err
 	}

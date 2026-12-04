@@ -18,7 +18,7 @@ import (
 // its result, or why it failed.
 type controlHandler func(req *controlRequest, u *UI) (any, *controlFailure)
 
-// controlHandlers: the handler of each method of controlMethods
+// controlHandlers: the handler of each method of control.Methods
 // (TestEveryControlMethodHasAHandler).
 var controlHandlers = map[string]controlHandler{
 	"launcher.about":      controlAbout,
@@ -48,14 +48,14 @@ var controlHandlers = map[string]controlHandler{
 func (req *controlRequest) operate() (result any, failure *controlFailure) {
 	defer func() {
 		if p := recover(); p != nil {
-			fmt.Fprintf(req.server.diag, "✗ control: %s panicked: %v\n", req.method.name, p)
+			fmt.Fprintf(req.server.diag, "✗ control: %s panicked: %v\n", req.method.Name, p)
 			result, failure = nil, &controlFailure{code: api.ControlErrorCodeFailed, rpcCode: api.ControlRpcCodeInternalError,
 				message: fmt.Sprintf("the launcher failed: %v", p)}
 		}
 	}()
-	handler := controlHandlers[req.method.name]
+	handler := controlHandlers[req.method.Name]
 	if req.server.handlerFor != nil {
-		handler = req.server.handlerFor(req.method.name)
+		handler = req.server.handlerFor(req.method.Name)
 	}
 	return handler(req, req.ui())
 }
@@ -64,7 +64,7 @@ func (req *controlRequest) operate() (result any, failure *controlFailure) {
 func (req *controlRequest) decode(p any) *controlFailure {
 	if err := json.Unmarshal(req.params, p); err != nil {
 		return &controlFailure{code: api.ControlErrorCodeInvalidParams, rpcCode: api.ControlRpcCodeInvalidParams,
-			message: fmt.Sprintf("%s's params: %v", req.method.name, err)}
+			message: fmt.Sprintf("%s's params: %v", req.method.Name, err)}
 	}
 	return nil
 }
@@ -101,7 +101,7 @@ func asked(v *bool) bool { return v != nil && *v }
 func controlAbout(req *controlRequest, u *UI) (any, *controlFailure) {
 	about := api.AboutResult{
 		Development:   BuildVersion == developmentVersion,
-		ApiVersions:   []string{controlAPIVersion},
+		ApiVersions:   []string{string(api.ApiVersionControlXynologOrgV1alpha1)},
 		ImageRegistry: imageRegistry,
 		Runtimes:      []api.RuntimeState{},
 	}

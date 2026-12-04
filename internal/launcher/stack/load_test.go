@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/sdk/go/api"
 )
 
 // fixtureCopy: the launcher's fixture knowledge base, copied to a directory
@@ -143,10 +145,10 @@ func TestMarshalWritesADocumentThatReadsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.KnowledgeBase.ApiVersion != APIVersion {
-		t.Errorf("the fixture states apiVersion %q, and APIVersion is %q", st.KnowledgeBase.ApiVersion, APIVersion)
+	if st.KnowledgeBase.ApiVersion != api.StackApiVersionXynologOrgV1alpha1 {
+		t.Errorf("the fixture states apiVersion %q, not %q", st.KnowledgeBase.ApiVersion, api.StackApiVersionXynologOrgV1alpha1)
 	}
-	issuer, err := Read[Issuer](filepath.Join(repository, "internal", "launcher", "testdata", IssuerFile), "Issuer")
+	issuer, err := Read[api.Issuer](filepath.Join(repository, "internal", "launcher", "testdata", IssuerFile), "Issuer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,10 +157,10 @@ func TestMarshalWritesADocumentThatReadsBack(t *testing.T) {
 		document any
 		read     func([]byte) (any, error)
 	}{
-		{"KnowledgeBase", st.KnowledgeBase, func(text []byte) (any, error) { return Parse[StackKnowledgeBase]("kb", "KnowledgeBase", text) }},
-		{"KnowledgeIndex", st.KnowledgeIndex, func(text []byte) (any, error) { return Parse[KnowledgeIndex]("index", "KnowledgeIndex", text) }},
-		{"Issuer", issuer, func(text []byte) (any, error) { return Parse[Issuer]("issuer", "Issuer", text) }},
-		{"Inference", st.Inference, func(text []byte) (any, error) { return Parse[Inference]("inference", "Inference", text) }},
+		{"KnowledgeBase", st.KnowledgeBase, func(text []byte) (any, error) { return Parse[api.StackKnowledgeBase]("kb", "KnowledgeBase", text) }},
+		{"KnowledgeIndex", st.KnowledgeIndex, func(text []byte) (any, error) { return Parse[api.KnowledgeIndex]("index", "KnowledgeIndex", text) }},
+		{"Issuer", issuer, func(text []byte) (any, error) { return Parse[api.Issuer]("issuer", "Issuer", text) }},
+		{"Inference", st.Inference, func(text []byte) (any, error) { return Parse[api.Inference]("inference", "Inference", text) }},
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			text, err := Marshal(c.document)
@@ -188,7 +190,7 @@ func TestSetScalarChangesOneFieldAndKeepsComments(t *testing.T) {
 	}
 	text = append([]byte("# the issuer for this laptop\n"), text...)
 	text = []byte(strings.Replace(string(text), "  port: 8080\n", "  port: 8080 # where my browser expects it\n", 1))
-	before, err := Parse[Issuer]("issuer", "Issuer", text)
+	before, err := Parse[api.Issuer]("issuer", "Issuer", text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +198,7 @@ func TestSetScalarChangesOneFieldAndKeepsComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := Parse[Issuer]("issuer", "Issuer", changed)
+	after, err := Parse[api.Issuer]("issuer", "Issuer", changed)
 	if err != nil {
 		t.Fatalf("what SetScalar wrote is refused: %v\n%s", err, changed)
 	}

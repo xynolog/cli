@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 const cleanUsage = `Usage: xynolog clean [options]
@@ -326,7 +327,7 @@ func onSharedIssuer(kbDir string) (bool, error) {
 	if kbDir == "" {
 		return true, nil
 	}
-	kb, err := stack.Read[stack.StackKnowledgeBase](filepath.Join(kbDir, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
+	kb, err := stack.Read[api.StackKnowledgeBase](filepath.Join(kbDir, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
 	if err != nil {
 		return false, err
 	}

@@ -372,16 +372,16 @@ func anotherOnBroker(kb kbRoot, servers string) (rootEntry, bool) {
 // otherKnowledgeBases: the row and the KnowledgeBase document of each root
 // this machine knows but root. A root whose KnowledgeBase document is gone,
 // or does not hold, has none to say anything with.
-func otherKnowledgeBases(root string) iter.Seq2[rootEntry, stack.StackKnowledgeBase] {
+func otherKnowledgeBases(root string) iter.Seq2[rootEntry, api.StackKnowledgeBase] {
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
-	return func(yield func(rootEntry, stack.StackKnowledgeBase) bool) {
+	return func(yield func(rootEntry, api.StackKnowledgeBase) bool) {
 		for _, e := range loadRoots().Roots {
 			if e.Path == root {
 				continue
 			}
-			kb, err := stack.Read[stack.StackKnowledgeBase](filepath.Join(e.Path, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
+			kb, err := stack.Read[api.StackKnowledgeBase](filepath.Join(e.Path, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
 			if err != nil {
 				continue
 			}

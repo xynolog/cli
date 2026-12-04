@@ -8,6 +8,7 @@ import (
 
 	"github.com/xynolog/cli/internal/launcher/harness"
 	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // A moved KB re-registers its did at the new path; the old path's row is
@@ -137,7 +138,7 @@ func TestTheKnowledgeBaseHereThatNamesTheSameBrokerIsFound(t *testing.T) {
 			other := kbWithDocument(t, domain, brokerDocument(t, c.theirs, false))
 			launchers := kbWithDocument(t, "example.org:launchers", fixtureKnowledgeBase(t))
 			broken := kbWithDocument(t, "example.org:broken", brokerDocument(t, c.ours, true))
-			if _, err := stack.Read[stack.StackKnowledgeBase](filepath.Join(broken, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase"); err == nil {
+			if _, err := stack.Read[api.StackKnowledgeBase](filepath.Join(broken, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase"); err == nil {
 				t.Fatal("a document naming both brokers holds: the broken root would prove nothing")
 			}
 			var reg rootsRegistry

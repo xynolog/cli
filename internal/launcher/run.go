@@ -160,14 +160,14 @@ func runImage(u *UI, kb kbRoot, service string) (image, memory string, ok bool) 
 		if !ok {
 			return "", "", false
 		}
-		return doc.spec.Worker.Image, doc.spec.Worker.Resources.Limits.Memory, true
+		return string(doc.spec.Worker.Image), doc.spec.Worker.Resources.Limits.Memory, true
 	}
-	base, err := stack.Read[stack.StackKnowledgeBase](filepath.Join(kb.dir, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
+	base, err := stack.Read[api.StackKnowledgeBase](filepath.Join(kb.dir, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
 	if err != nil {
 		u.Fail("%v", err)
 		return "", "", false
 	}
-	index, err := stack.Read[stack.KnowledgeIndex](filepath.Join(kb.dir, stack.Dir, stack.KnowledgeIndexFile), "KnowledgeIndex")
+	index, err := stack.Read[api.KnowledgeIndex](filepath.Join(kb.dir, stack.Dir, stack.KnowledgeIndexFile), "KnowledgeIndex")
 	if err != nil {
 		u.Fail("%v", err)
 		return "", "", false
@@ -777,7 +777,7 @@ signals it from elsewhere.
 // Run implements `xynolog run`.
 func Run(args []string) int {
 	u := NewUI(false)
-	p := api.ServiceRunParams{ApiVersion: controlAPIVersion, Target: api.LocalTarget{Kind: "local"},
+	p := api.ServiceRunParams{ApiVersion: api.ApiVersionControlXynologOrgV1alpha1, Target: api.LocalTarget{Kind: "local"},
 		Environment: map[string]string{}, Mounts: []string{}, PathFirst: []string{}, Ports: []int{}}
 	var runArgs []string
 	for i := 0; i < len(args); i++ {
@@ -891,7 +891,7 @@ settle on the way out is settled. The run answers with the instance's exit.
 // Signal implements `xynolog signal`.
 func Signal(args []string) int {
 	u := NewUI(false)
-	p := api.ServiceSignalParams{ApiVersion: controlAPIVersion, Target: api.LocalTarget{Kind: "local"}}
+	p := api.ServiceSignalParams{ApiVersion: api.ApiVersionControlXynologOrgV1alpha1, Target: api.LocalTarget{Kind: "local"}}
 	var positionals []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {

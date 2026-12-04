@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/xynolog/sdk/go/api"
 )
 
 // Dir: where a knowledge base commits its stack's documents, below its root.
@@ -34,9 +36,9 @@ const (
 // Stack: a knowledge base's documents, each held to its schema, and the names
 // by which they refer to one another held to one another.
 type Stack struct {
-	KnowledgeBase  StackKnowledgeBase
-	KnowledgeIndex KnowledgeIndex
-	Inference      Inference
+	KnowledgeBase  api.StackKnowledgeBase
+	KnowledgeIndex api.KnowledgeIndex
+	Inference      api.Inference
 	// Files: where each document was read, relative to the root, for the
 	// refusals that name one.
 	Files Files
@@ -78,13 +80,13 @@ func Load(root, inference string) (*Stack, error) {
 	at := func(path string) string { return filepath.Join(root, path) }
 	st := &Stack{Files: files}
 	var err error
-	if st.KnowledgeBase, err = Read[StackKnowledgeBase](at(files.KnowledgeBase), "KnowledgeBase"); err != nil {
+	if st.KnowledgeBase, err = Read[api.StackKnowledgeBase](at(files.KnowledgeBase), "KnowledgeBase"); err != nil {
 		return nil, err
 	}
-	if st.KnowledgeIndex, err = Read[KnowledgeIndex](at(files.KnowledgeIndex), "KnowledgeIndex"); err != nil {
+	if st.KnowledgeIndex, err = Read[api.KnowledgeIndex](at(files.KnowledgeIndex), "KnowledgeIndex"); err != nil {
 		return nil, err
 	}
-	if st.Inference, err = Read[Inference](at(files.Inference), "Inference"); err != nil {
+	if st.Inference, err = Read[api.Inference](at(files.Inference), "Inference"); err != nil {
 		return nil, err
 	}
 	issuer := filepath.Join(Dir, IssuerFile)

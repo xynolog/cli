@@ -32,7 +32,7 @@ func TestTheWorkerDocumentIsKeptInTheStateHome(t *testing.T) {
 // upstream.lock.json locks, with its descriptor's memory, logging at info.
 func TestTheCatalogWorkerIsTheLaunchersOwn(t *testing.T) {
 	spec := catalogWorkerPool().Spec
-	if spec.Worker.Image != xynologImage("worker", cli.ImagesTag()) || spec.Worker.Resources.Limits.Memory != xynologDescriptor("worker").mem || spec.LogLevel != api.LogLevelInfo {
+	if string(spec.Worker.Image) != xynologImage("worker", cli.ImagesTag()) || spec.Worker.Resources.Limits.Memory != xynologDescriptor("worker").mem || spec.LogLevel != api.LogLevelInfo {
 		t.Errorf("the catalog's worker is %+v, want %s with %s at info", spec, xynologImage("worker", cli.ImagesTag()), xynologDescriptor("worker").mem)
 	}
 }
@@ -68,7 +68,7 @@ func TestTheFirstNeedWritesTheWorkerDocumentFromTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.fromCatalog || again.spec.Worker.Image != xynologImage("worker", "edited") {
+	if again.fromCatalog || string(again.spec.Worker.Image) != xynologImage("worker", "edited") {
 		t.Errorf("an edited document read as %+v, want the edited image from the file", again)
 	}
 }
@@ -97,7 +97,7 @@ func TestAPlanRunsTheWorkerAsItsDocumentSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := catalogWorkerPoolDocument
-	doc.spec.Worker.Image = xynologImage("worker", "local")
+	doc.spec.Worker.Image = api.Image(xynologImage("worker", "local"))
 	doc.spec.Worker.Resources = limits("3G")
 	doc.spec.LogLevel = api.LogLevelDebug
 	plan.runWorkerAs(doc)

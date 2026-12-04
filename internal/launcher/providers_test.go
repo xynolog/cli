@@ -12,7 +12,7 @@ import (
 
 // assessingWith: the anthropic fixture with the `mark` jobs of assessing given
 // provider's model as their engine, reached as entry states.
-func assessingWith(t *testing.T, provider api.InferenceProvider, model string, entry stack.Provider) *stack.Stack {
+func assessingWith(t *testing.T, provider api.InferenceProvider, model string, entry api.Provider) *stack.Stack {
 	t.Helper()
 	st := fixtureStack(t, "anthropic")
 	st.Inference.Spec.Providers[provider] = entry
@@ -25,7 +25,7 @@ func assessingWith(t *testing.T, provider api.InferenceProvider, model string, e
 // names one.
 func TestWorkerDocumentReachesAProviderAtTheAddressItsEntryStates(t *testing.T) {
 	baseURL := "http://vllm.internal:8000/v1"
-	b, err := aloneWorkerDocument(placed(t, assessingWith(t, api.InferenceProviderVllm, "served-model", stack.Provider{BaseURL: &baseURL})))
+	b, err := aloneWorkerDocument(placed(t, assessingWith(t, api.InferenceProviderVllm, "served-model", api.Provider{BaseURL: &baseURL})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestWorkerDocumentReachesAProviderAtTheAddressItsEntryStates(t *testing.T) 
 func TestWorkerDocumentNamesAProvidersKeyAndTheModelCatalogue(t *testing.T) {
 	baseURL := "https://api.openai.com/v1"
 	p := placed(t, assessingWith(t, api.InferenceProviderOpenai, "gpt-listed",
-		stack.Provider{BaseURL: &baseURL, ApiKey: &stack.SecretRef{FromEnv: "OPENAI_API_KEY"}}))
+		api.Provider{BaseURL: &baseURL, ApiKey: &api.SecretRef{FromEnv: "OPENAI_API_KEY"}}))
 	b, err := aloneWorkerDocument(p)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestAProviderWithNoAddressIsRefused(t *testing.T) {
 	st.Inference.Spec.Engines.Jobs.Mark.Assessing = &api.Engine{Provider: api.InferenceProviderTogether, Model: "m"}
 	mustRefuse(t, st, st.Files.Inference+": spec.engines.jobs.mark.assessing.provider", `"together"`, "spec.providers.together")
 
-	st = assessingWith(t, api.InferenceProviderTogether, "m", stack.Provider{})
+	st = assessingWith(t, api.InferenceProviderTogether, "m", api.Provider{})
 	_, err := aloneWorkerDocument(placed(t, st))
 	if want := st.Files.Inference + ": spec.providers.together.baseURL"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("want a refusal naming %s, got %v", want, err)

@@ -11,13 +11,14 @@ import (
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // externalIssuer: st trusting a Keycloak somebody else runs at
 // login.example.com, and not the shared one.
 func externalIssuer(st *stack.Stack) {
 	st.KnowledgeBase.Spec.Issuer.Shared = nil
-	st.KnowledgeBase.Spec.Issuer.External = &stack.StackKnowledgeBaseIssuerExternal{Type: "keycloak", Url: "https://login.example.com/realms/kb"}
+	st.KnowledgeBase.Spec.Issuer.External = &api.StackKnowledgeBaseSpecIssuerExternal{Type: "keycloak", Url: "https://login.example.com/realms/kb"}
 }
 
 // A daemon whose document states no `external` is the launcher's to run and
@@ -67,12 +68,12 @@ func TestADocumentsExternalIsSomebodyElsesDaemon(t *testing.T) {
 		{"vectors", "qdrant.internal", func(st *stack.Stack, _ *issuerDocument) {
 			v := &st.KnowledgeIndex.Spec.Vectors
 			v.Shared = nil
-			v.External = &stack.KnowledgeIndexVectorsExternal{Host: "qdrant.internal", Port: 7000, SmelterToken: stack.SecretRef{FromEnv: "VECTORS_SMELTER_TOKEN"}, LibrarianToken: stack.SecretRef{FromEnv: "VECTORS_LIBRARIAN_TOKEN"}}
+			v.External = &api.KnowledgeIndexSpecVectorsExternal{Host: "qdrant.internal", Port: 7000, SmelterToken: api.SecretRef{FromEnv: "VECTORS_SMELTER_TOKEN"}, LibrarianToken: api.SecretRef{FromEnv: "VECTORS_LIBRARIAN_TOKEN"}}
 		}, func(p placement) string { host, port := p.vectors(); return fmt.Sprintf("%s:%d", host, port) }, "qdrant.internal:7000"},
 		{"identity-store", "pg.internal", func(_ *stack.Stack, issuer *issuerDocument) {
 			d := &issuer.spec.Database
 			d.Image, d.Resources, d.Port = nil, nil, nil
-			d.External = &stack.IssuerDatabaseExternal{Host: "pg.internal", Port: 5432, Password: stack.SecretRef{FromEnv: "PG_PASSWORD"}}
+			d.External = &api.IssuerSpecDatabaseExternal{Host: "pg.internal", Port: 5432, Password: api.SecretRef{FromEnv: "PG_PASSWORD"}}
 		}, nil, ""},
 		{"messaging", "nats.internal", func(st *stack.Stack, _ *issuerDocument) { externalBroker(st) },
 			func(p placement) string { return p.brokerServers() }, "nats.internal:4222"},

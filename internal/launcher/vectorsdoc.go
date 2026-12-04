@@ -1,5 +1,7 @@
 package launcher
 
+import "github.com/xynolog/sdk/go/api"
+
 // vectorsdoc.go — the vector store's document: the Qdrant the launcher runs
 // for every knowledge base here that names `shared`, each knowledge base's
 // index in collections of its own, and the port it is published on. It
@@ -22,7 +24,7 @@ func vectorStoreDocumentPath() string {
 // vectorStoreDocument: the vector store's document as a command read it.
 type vectorStoreDocument struct {
 	path string
-	spec stack.VectorStoreSpec
+	spec api.VectorStoreSpec
 	// fromCatalog: there was no document. This command wrote the catalog's,
 	// or, in a dry run, plans with what a start would write.
 	fromCatalog bool
@@ -30,15 +32,15 @@ type vectorStoreDocument struct {
 
 // catalogVectorStore: the vector store's document as the launcher writes it,
 // from its catalog.
-func catalogVectorStore() stack.VectorStore {
+func catalogVectorStore() api.VectorStore {
 	qdrant := descriptorFor("vectors", "qdrant")
-	return stack.VectorStore{
-		ApiVersion: stack.APIVersion,
-		Kind:       "VectorStore",
-		Metadata:   stack.Metadata{Name: "vectors"},
-		Spec: stack.VectorStoreSpec{
+	return api.VectorStore{
+		ApiVersion: api.StackApiVersionXynologOrgV1alpha1,
+		Kind:       api.VectorStoreKindVectorStore,
+		Metadata:   api.Metadata{Name: "vectors"},
+		Spec: api.VectorStoreSpec{
 			Type:      "qdrant",
-			Image:     qdrant.image,
+			Image:     api.Image(qdrant.image),
 			Resources: limits(qdrant.mem),
 			Port:      sharedVectorStorePort,
 		},
