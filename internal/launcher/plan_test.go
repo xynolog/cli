@@ -70,20 +70,20 @@ func asSomebodyElses(st *stack.Stack, issuer *issuerDocument, role string) {
 	case "graph":
 		g := &st.KnowledgeIndex.Spec.Graph
 		g.Image, g.Resources = nil, nil
-		g.External = &stack.KnowledgeIndexGraphExternal{Uri: "bolt://graph.example.com:9999", Password: stack.SecretRef{FromEnv: "EXT_GRAPH_PASSWORD"}}
+		g.External = &api.KnowledgeIndexSpecGraphExternal{Uri: "bolt://graph.example.com:9999", Password: api.SecretRef{FromEnv: "EXT_GRAPH_PASSWORD"}}
 	case "vectors":
 		v := &st.KnowledgeIndex.Spec.Vectors
 		v.Shared, v.Image, v.Resources = nil, nil, nil
-		v.External = &stack.KnowledgeIndexVectorsExternal{Host: "vectors.example.com", Port: 6334, SmelterToken: stack.SecretRef{FromEnv: "VECTORS_SMELTER_TOKEN"}, LibrarianToken: stack.SecretRef{FromEnv: "VECTORS_LIBRARIAN_TOKEN"}}
+		v.External = &api.KnowledgeIndexSpecVectorsExternal{Host: "vectors.example.com", Port: 6334, SmelterToken: api.SecretRef{FromEnv: "VECTORS_SMELTER_TOKEN"}, LibrarianToken: api.SecretRef{FromEnv: "VECTORS_LIBRARIAN_TOKEN"}}
 	case "identity-store":
 		d := &issuer.spec.Database
 		d.Image, d.Resources, d.Port = nil, nil, nil
-		d.External = &stack.IssuerDatabaseExternal{Host: "db.example.com", Port: 5433, Password: stack.SecretRef{FromEnv: "EXT_DB_PASSWORD"}}
+		d.External = &api.IssuerSpecDatabaseExternal{Host: "db.example.com", Port: 5433, Password: api.SecretRef{FromEnv: "EXT_DB_PASSWORD"}}
 	case "messaging":
 		m := &st.KnowledgeBase.Spec.Messaging
 		m.Image, m.Resources = nil, nil
-		m.External = &stack.StackKnowledgeBaseMessagingExternal{Servers: "nats.example.com:4223",
-			User: stack.SecretRef{FromEnv: "EXT_NATS_USER"}, Password: stack.SecretRef{FromEnv: "EXT_NATS_PASSWORD"}}
+		m.External = &api.StackKnowledgeBaseSpecMessagingExternal{Servers: "nats.example.com:4223",
+			User: api.SecretRef{FromEnv: "EXT_NATS_USER"}, Password: api.SecretRef{FromEnv: "EXT_NATS_PASSWORD"}}
 	default:
 		panic("no daemon of the fixture is " + role)
 	}
@@ -271,10 +271,11 @@ func TestTheLaunchersKeycloakReadsAnExternalDatabasesPasswordFromItsVariable(t *
 func TestDerivePlanRunsADaemonFromTheImageItsDocumentNames(t *testing.T) {
 	st := fixtureStack(t, "anthropic")
 	graphImage, dbImage := "neo4j:6.0.1-community", "postgres:17.2-alpine"
-	st.KnowledgeIndex.Spec.Graph.Image = &graphImage
+	graphDocImage, dbDocImage := api.Image(graphImage), api.Image(dbImage)
+	st.KnowledgeIndex.Spec.Graph.Image = &graphDocImage
 	st.KnowledgeIndex.Spec.Graph.Resources.Limits.Memory = "4G"
 	issuer := fixtureIssuer(t)
-	issuer.spec.Database.Image = &dbImage
+	issuer.spec.Database.Image = &dbDocImage
 	plan := mustPlanWith(t, st, issuer)
 	if got := plan.Roles["graph"]; got.Image != graphImage || got.Memory != "4G" {
 		t.Errorf("graph runs from %q with %q, want %s with 4G", got.Image, got.Memory, graphImage)
@@ -327,7 +328,7 @@ func TestThePlanRunsEachServiceAsItsDocumentSays(t *testing.T) {
 	for svc := range before.Images {
 		want := before.Images[svc]
 		if svc == "gateway" {
-			want = st.KnowledgeBase.Spec.Gateway.Image
+			want = string(st.KnowledgeBase.Spec.Gateway.Image)
 		}
 		if after.Images[svc] != want {
 			t.Errorf("%s runs from %s, want %s", svc, after.Images[svc], want)
@@ -342,7 +343,7 @@ func TestThePlanRunsEachServiceAsItsDocumentSays(t *testing.T) {
 func TestDerivePlanNoOllamaAnywhere(t *testing.T) {
 	st := fixtureStack(t, "anthropic")
 	e := &st.KnowledgeIndex.Spec.Embedding
-	e.Type, e.Model, e.ApiKey = "voyage", "voyage-3", &stack.SecretRef{FromEnv: "VOYAGE_API_KEY"}
+	e.Type, e.Model, e.ApiKey = "voyage", "voyage-3", &api.SecretRef{FromEnv: "VOYAGE_API_KEY"}
 	plan := mustPlan(t, st)
 	checkRole(t, plan, "embedding", rolePlan{
 		Presence: presenceExternal, Driver: "voyage",
@@ -406,12 +407,12 @@ func TestDerivePlanExplainsWhyMemoryIsNotAvailableHere(t *testing.T) {
 func TestPlanRefusesAMessagingTypeItHasNoDriverFor(t *testing.T) {
 	for _, c := range []struct {
 		field string
-		state func(m *stack.StackKnowledgeBaseMessaging)
+		state func(m *api.StackKnowledgeBaseSpecMessaging)
 		want  []string
 	}{
-		{"spec.messaging.jobs.type", func(m *stack.StackKnowledgeBaseMessaging) { m.Jobs.Type = "fs" },
+		{"spec.messaging.jobs.type", func(m *api.StackKnowledgeBaseSpecMessaging) { m.Jobs.Type = "fs" },
 			[]string{`"fs"`, "dispatcher's queue is JetStream", `write "jetstream"`}},
-		{"spec.messaging.signal.type", func(m *stack.StackKnowledgeBaseMessaging) { m.Signal.Type = "redis" },
+		{"spec.messaging.signal.type", func(m *api.StackKnowledgeBaseSpecMessaging) { m.Signal.Type = "redis" },
 			[]string{`"redis"`, `"in-process"`, `"nats"`}},
 	} {
 		st := fixtureStack(t, "anthropic")

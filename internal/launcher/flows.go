@@ -357,7 +357,7 @@ func flowBrowser(x executor, addr string, doc browserDocument, forceRestart bool
 	}
 	// Verified first, so a running Browser is kept only when it runs the very
 	// digest a release built, and a moved tag restarts it.
-	desired := doc.spec.Image
+	desired := string(doc.spec.Image)
 	if locallyBuilt(desired) {
 		warnUnverified(x, []string{desired})
 	} else {

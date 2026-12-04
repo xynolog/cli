@@ -57,8 +57,8 @@ const gigabytesForEachPdf = 2
 
 // limits: a container's resources, with the ceiling its catalog entry gives
 // it.
-func limits(mem string) stack.Resources {
-	return stack.Resources{Limits: stack.ResourcesLimits{Memory: mem}}
+func limits(mem string) api.Resources {
+	return api.Resources{Limits: api.ResourcesLimits{Memory: mem}}
 }
 
 // initKnowledgeBase: the fixed name of the KnowledgeBase document `xynolog
@@ -71,20 +71,17 @@ const initKnowledgeBase = "knowledge-base"
 // machine's, whose documents the state home keeps (issuerdoc.go,
 // vectorsdoc.go).
 func generateStack(p genParams, name string) (map[string][]byte, error) {
-	daemon := func(role, driver string) (*string, *stack.Resources) {
+	daemon := func(role, driver string) (*api.Image, *api.Resources) {
 		d := descriptorFor(role, driver)
-		image, resources := d.image, limits(d.mem)
+		image, resources := api.Image(d.image), limits(d.mem)
 		return &image, &resources
 	}
-	service := func(svc string) (string, stack.Resources) {
-		return xynologImage(svc, cli.ImagesTag()), limits(xynologDescriptor(svc).mem)
-	}
-	meta := func(kind, name string) (string, string, stack.Metadata) {
-		return stack.APIVersion, kind, stack.Metadata{Name: name}
+	service := func(svc string) (api.Image, api.Resources) {
+		return api.Image(xynologImage(svc, cli.ImagesTag())), limits(xynologDescriptor(svc).mem)
 	}
 
-	var kb stack.StackKnowledgeBase
-	kb.ApiVersion, kb.Kind, kb.Metadata = meta("KnowledgeBase", initKnowledgeBase)
+	var kb api.StackKnowledgeBase
+	kb.ApiVersion, kb.Kind, kb.Metadata = api.StackApiVersionXynologOrgV1alpha1, api.StackKnowledgeBaseKindKnowledgeBase, api.Metadata{Name: initKnowledgeBase}
 	kb.Spec.LogLevel = api.LogLevelInfo
 	kb.Spec.Gateway.Image, kb.Spec.Gateway.Resources = service("gateway")
 	kb.Spec.Gateway.Port = p.GatewayPort
@@ -97,16 +94,16 @@ func generateStack(p genParams, name string) (map[string][]byte, error) {
 	// in-process plane would hold them in one gateway's memory.
 	kb.Spec.Messaging.Jobs.Type, kb.Spec.Messaging.Signal.Type = "jetstream", "nats"
 	kb.Spec.Messaging.Image, kb.Spec.Messaging.Resources = daemon("messaging", "jetstream")
-	kb.Spec.Issuer.Shared = &stack.StackKnowledgeBaseIssuerShared{AccessTokenLifespan: keycloakAccessTokenLifespan}
+	kb.Spec.Issuer.Shared = &api.StackKnowledgeBaseSpecIssuerShared{AccessTokenLifespan: keycloakAccessTokenLifespan}
 	kb.Spec.Issuer.SubjectClaim = "sub"
 
-	var index stack.KnowledgeIndex
-	index.ApiVersion, index.Kind, index.Metadata = meta("KnowledgeIndex", "index")
+	var index api.KnowledgeIndex
+	index.ApiVersion, index.Kind, index.Metadata = api.StackApiVersionXynologOrgV1alpha1, api.KnowledgeIndexKindKnowledgeIndex, api.Metadata{Name: "index"}
 	index.Spec.KnowledgeBase, index.Spec.LogLevel = initKnowledgeBase, api.LogLevelInfo
 	index.Spec.Graph.Type, index.Spec.Graph.Username = "neo4j", "neo4j"
 	index.Spec.Graph.Image, index.Spec.Graph.Resources = daemon("graph", "neo4j")
 	index.Spec.Vectors.Type = "qdrant"
-	index.Spec.Vectors.Shared = &stack.KnowledgeIndexVectorsShared{}
+	index.Spec.Vectors.Shared = &api.EmptyObject{}
 	index.Spec.Embedding.Type, index.Spec.Embedding.Model = "ollama", p.EmbeddingModel
 	index.Spec.Embedding.Chunking.ChunkSize, index.Spec.Embedding.Chunking.Overlap = initChunking.chunkSize, initChunking.overlap
 	index.Spec.Librarian.Image, index.Spec.Librarian.Resources = service("librarian")
@@ -116,17 +113,17 @@ func generateStack(p genParams, name string) (map[string][]byte, error) {
 	index.Spec.Smelter.PdfsAtOnce = max(1, int(memCeilingGB(index.Spec.Smelter.Resources.Limits.Memory))/gigabytesForEachPdf)
 	index.Spec.Weaver.Image, index.Spec.Weaver.Resources = service("weaver")
 
-	var inference stack.Inference
-	inference.ApiVersion, inference.Kind, inference.Metadata = meta("Inference", name)
+	var inference api.Inference
+	inference.ApiVersion, inference.Kind, inference.Metadata = api.StackApiVersionXynologOrgV1alpha1, api.InferenceKindInference, api.Metadata{Name: name}
 	provider := api.InferenceProvider(p.Inference)
 	switch provider {
 	case api.InferenceProviderAnthropic:
 		baseURL := p.AnthropicEndpoint
-		inference.Spec.Providers = map[api.InferenceProvider]stack.Provider{
-			provider: {BaseURL: &baseURL, ApiKey: &stack.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}},
+		inference.Spec.Providers = map[api.InferenceProvider]api.Provider{
+			provider: {BaseURL: &baseURL, ApiKey: &api.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}},
 		}
 	case api.InferenceProviderOllama:
-		inference.Spec.Providers = map[api.InferenceProvider]stack.Provider{provider: {}}
+		inference.Spec.Providers = map[api.InferenceProvider]api.Provider{provider: {}}
 	default:
 		return nil, fmt.Errorf("the provider %q: init writes an Inference document for anthropic or ollama", p.Inference)
 	}

@@ -15,7 +15,7 @@ import (
 // workerPoolDocument: the worker's document as a command read it.
 type workerPoolDocument struct {
 	path string
-	spec stack.WorkerPoolSpec
+	spec api.WorkerPoolSpec
 	// fromCatalog: there was no document. This command wrote the catalog's,
 	// or, in a dry run, plans with what a start would write.
 	fromCatalog bool
@@ -29,15 +29,15 @@ func workerPoolDocumentPath() string {
 
 // catalogWorkerPool: the worker's document as the launcher writes it, from
 // its catalog.
-func catalogWorkerPool() stack.WorkerPool {
-	return stack.WorkerPool{
-		ApiVersion: stack.APIVersion,
-		Kind:       "WorkerPool",
-		Metadata:   stack.Metadata{Name: "workers"},
-		Spec: stack.WorkerPoolSpec{
+func catalogWorkerPool() api.WorkerPool {
+	return api.WorkerPool{
+		ApiVersion: api.StackApiVersionXynologOrgV1alpha1,
+		Kind:       api.WorkerPoolKindWorkerPool,
+		Metadata:   api.Metadata{Name: "workers"},
+		Spec: api.WorkerPoolSpec{
 			LogLevel: api.LogLevelInfo,
-			Worker: stack.WorkerPoolWorker{
-				Image:     xynologImage("worker", cli.ImagesTag()),
+			Worker: api.WorkerPoolSpecWorker{
+				Image:     api.Image(xynologImage("worker", cli.ImagesTag())),
 				Resources: limits(xynologDescriptor("worker").mem),
 			},
 		},
@@ -62,6 +62,6 @@ func readWorkerPoolDocument(u *UI, preview bool) (workerPoolDocument, bool) {
 // memory, at its log level.
 func (p *launchPlan) runWorkerAs(doc workerPoolDocument) {
 	p.Worker = doc
-	p.Images["worker"] = doc.spec.Worker.Image
+	p.Images["worker"] = string(doc.spec.Worker.Image)
 	p.Memory["worker"] = doc.spec.Worker.Resources.Limits.Memory
 }

@@ -45,7 +45,7 @@ func fixtureStack(t *testing.T, inference string) *stack.Stack {
 func fixtureIssuer(t *testing.T) *issuerDocument {
 	t.Helper()
 	path := filepath.Join("testdata", stack.IssuerFile)
-	read, err := stack.Read[stack.Issuer](path, "Issuer")
+	read, err := stack.Read[api.Issuer](path, "Issuer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func issuerFor(t *testing.T, st *stack.Stack) *issuerDocument {
 func fixtureVectorStore(t *testing.T) *vectorStoreDocument {
 	t.Helper()
 	path := filepath.Join("testdata", stack.VectorStoreFile)
-	read, err := stack.Read[stack.VectorStore](path, "VectorStore")
+	read, err := stack.Read[api.VectorStore](path, "VectorStore")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +90,8 @@ func vectorStoreFor(t *testing.T, st *stack.Stack) *vectorStoreDocument {
 // memory, rather than the machine's.
 func ownVectors(st *stack.Stack) {
 	qdrant := descriptorFor("vectors", "qdrant")
-	resources := limits(qdrant.mem)
-	st.KnowledgeIndex.Spec.Vectors = stack.KnowledgeIndexVectors{Type: "qdrant", Image: &qdrant.image, Resources: &resources}
+	image, resources := api.Image(qdrant.image), limits(qdrant.mem)
+	st.KnowledgeIndex.Spec.Vectors = api.KnowledgeIndexSpecVectors{Type: "qdrant", Image: &image, Resources: &resources}
 }
 
 // placed: a start's placement of st — the plan derivePlan makes of it, its
@@ -117,11 +117,11 @@ var catalogWorkerPoolDocument = workerPoolDocument{spec: catalogWorkerPool().Spe
 // pin nothing moves is refused by lint:nats-version; this is what moves it.
 func TestTheFixtureStackNamesTheDescriptorsImages(t *testing.T) {
 	dir := filepath.Join(fixtureRoot, ".xynolog", "stack")
-	kb, err := stack.Read[stack.StackKnowledgeBase](filepath.Join(dir, "knowledge-base.yaml"), "KnowledgeBase")
+	kb, err := stack.Read[api.StackKnowledgeBase](filepath.Join(dir, "knowledge-base.yaml"), "KnowledgeBase")
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := stack.Read[stack.KnowledgeIndex](filepath.Join(dir, "index.yaml"), "KnowledgeIndex")
+	index, err := stack.Read[api.KnowledgeIndex](filepath.Join(dir, "index.yaml"), "KnowledgeIndex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,17 +136,17 @@ func TestTheFixtureStackNamesTheDescriptorsImages(t *testing.T) {
 		image, memory      string
 		wantImage, wantMem string
 	}{
-		{"the gateway", kb.Spec.Gateway.Image, kb.Spec.Gateway.Resources.Limits.Memory, xynologImage("gateway", "latest"), xynologDescriptor("gateway").mem},
-		{"the dispatcher", kb.Spec.Dispatcher.Image, kb.Spec.Dispatcher.Resources.Limits.Memory, xynologImage("dispatcher", "latest"), xynologDescriptor("dispatcher").mem},
-		{"the archivist", kb.Spec.Archivist.Image, kb.Spec.Archivist.Resources.Limits.Memory, xynologImage("archivist", "latest"), xynologDescriptor("archivist").mem},
-		{"the librarian", index.Spec.Librarian.Image, index.Spec.Librarian.Resources.Limits.Memory, xynologImage("librarian", "latest"), xynologDescriptor("librarian").mem},
-		{"the smelter", index.Spec.Smelter.Image, index.Spec.Smelter.Resources.Limits.Memory, xynologImage("smelter", "latest"), xynologDescriptor("smelter").mem},
-		{"the weaver", index.Spec.Weaver.Image, index.Spec.Weaver.Resources.Limits.Memory, xynologImage("weaver", "latest"), xynologDescriptor("weaver").mem},
-		{"the broker", *kb.Spec.Messaging.Image, kb.Spec.Messaging.Resources.Limits.Memory, descriptorFor("messaging", "jetstream").image, descriptorFor("messaging", "jetstream").mem},
-		{"the graph store", *index.Spec.Graph.Image, index.Spec.Graph.Resources.Limits.Memory, descriptorFor("graph", "neo4j").image, descriptorFor("graph", "neo4j").mem},
-		{"the vector store", vectors.spec.Image, vectors.spec.Resources.Limits.Memory, descriptorFor("vectors", "qdrant").image, descriptorFor("vectors", "qdrant").mem},
-		{"the issuer", issuer.spec.Image, issuer.spec.Resources.Limits.Memory, descriptorFor("identity", "keycloak").image, descriptorFor("identity", "keycloak").mem},
-		{"the issuer's database", *issuer.spec.Database.Image, issuer.spec.Database.Resources.Limits.Memory, descriptorFor("identity-store", "postgres").image, descriptorFor("identity-store", "postgres").mem},
+		{"the gateway", string(kb.Spec.Gateway.Image), kb.Spec.Gateway.Resources.Limits.Memory, xynologImage("gateway", "latest"), xynologDescriptor("gateway").mem},
+		{"the dispatcher", string(kb.Spec.Dispatcher.Image), kb.Spec.Dispatcher.Resources.Limits.Memory, xynologImage("dispatcher", "latest"), xynologDescriptor("dispatcher").mem},
+		{"the archivist", string(kb.Spec.Archivist.Image), kb.Spec.Archivist.Resources.Limits.Memory, xynologImage("archivist", "latest"), xynologDescriptor("archivist").mem},
+		{"the librarian", string(index.Spec.Librarian.Image), index.Spec.Librarian.Resources.Limits.Memory, xynologImage("librarian", "latest"), xynologDescriptor("librarian").mem},
+		{"the smelter", string(index.Spec.Smelter.Image), index.Spec.Smelter.Resources.Limits.Memory, xynologImage("smelter", "latest"), xynologDescriptor("smelter").mem},
+		{"the weaver", string(index.Spec.Weaver.Image), index.Spec.Weaver.Resources.Limits.Memory, xynologImage("weaver", "latest"), xynologDescriptor("weaver").mem},
+		{"the broker", string(*kb.Spec.Messaging.Image), kb.Spec.Messaging.Resources.Limits.Memory, descriptorFor("messaging", "jetstream").image, descriptorFor("messaging", "jetstream").mem},
+		{"the graph store", string(*index.Spec.Graph.Image), index.Spec.Graph.Resources.Limits.Memory, descriptorFor("graph", "neo4j").image, descriptorFor("graph", "neo4j").mem},
+		{"the vector store", string(vectors.spec.Image), vectors.spec.Resources.Limits.Memory, descriptorFor("vectors", "qdrant").image, descriptorFor("vectors", "qdrant").mem},
+		{"the issuer", string(issuer.spec.Image), issuer.spec.Resources.Limits.Memory, descriptorFor("identity", "keycloak").image, descriptorFor("identity", "keycloak").mem},
+		{"the issuer's database", string(*issuer.spec.Database.Image), issuer.spec.Database.Resources.Limits.Memory, descriptorFor("identity-store", "postgres").image, descriptorFor("identity-store", "postgres").mem},
 	} {
 		if c.image != c.wantImage {
 			t.Errorf("the fixture runs %s from %s, and the launcher's is %s", c.what, c.image, c.wantImage)

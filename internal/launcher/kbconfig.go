@@ -152,7 +152,7 @@ func projectFileRefused(err error) bool {
 // these bytes over ssh rather than off this disk, and must read them
 // identically — refusing one that does not hold to its schema.
 func yamlKBIdentity(where string, text []byte) (*kbIdentity, error) {
-	project, err := stack.Parse[stack.ProjectConfig](where, "ProjectConfig", text)
+	project, err := stack.Parse[api.ProjectConfig](where, "ProjectConfig", text)
 	if err != nil {
 		return nil, err
 	}

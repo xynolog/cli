@@ -23,7 +23,7 @@ func anthropicHaiku() *api.Engine {
 // withAnthropic: st with the anthropic provider stated, at Anthropic's own
 // address, under the key named ANTHROPIC_API_KEY.
 func withAnthropic(st *stack.Stack) {
-	st.Inference.Spec.Providers[api.InferenceProviderAnthropic] = stack.Provider{ApiKey: &stack.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}}
+	st.Inference.Spec.Providers[api.InferenceProviderAnthropic] = api.Provider{ApiKey: &api.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}}
 }
 
 // threeEngines: the ollama-gemma fixture with its highlighting jobs given
@@ -351,7 +351,7 @@ func TestWorkerIsHandedOnlyTheKeysItsEnginesUse(t *testing.T) {
 func TestWorkerDocumentNamesTheKeyOfEveryProviderThatStatesOne(t *testing.T) {
 	st := threeEngines(t)
 	baseURL := "https://ollama.internal"
-	st.Inference.Spec.Providers[api.InferenceProviderOllama] = stack.Provider{BaseURL: &baseURL, ApiKey: &stack.SecretRef{FromEnv: "OLLAMA_API_KEY"}}
+	st.Inference.Spec.Providers[api.InferenceProviderOllama] = api.Provider{BaseURL: &baseURL, ApiKey: &api.SecretRef{FromEnv: "OLLAMA_API_KEY"}}
 	p := placed(t, st)
 	for _, engine := range theKB(t, workerDocumentOf(t, p)).Engines {
 		if engine.Engine.Provider != api.InferenceProviderOllama {
@@ -371,8 +371,8 @@ func TestWorkerDocumentNamesTheKeyOfEveryProviderThatStatesOne(t *testing.T) {
 func TestWorkerDocumentStatesAProvidersAddressAsItsEntryDoes(t *testing.T) {
 	st := threeEngines(t)
 	ollama, proxy := "http://ollama.internal:11434", "https://proxy.internal/v1"
-	st.Inference.Spec.Providers[api.InferenceProviderOllama] = stack.Provider{BaseURL: &ollama}
-	st.Inference.Spec.Providers[api.InferenceProviderAnthropic] = stack.Provider{BaseURL: &proxy, ApiKey: &stack.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}}
+	st.Inference.Spec.Providers[api.InferenceProviderOllama] = api.Provider{BaseURL: &ollama}
+	st.Inference.Spec.Providers[api.InferenceProviderAnthropic] = api.Provider{BaseURL: &proxy, ApiKey: &api.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}}
 	for _, engine := range theKB(t, workerDocumentOf(t, placed(t, st))).Engines {
 		want := map[api.InferenceProvider]string{
 			api.InferenceProviderOllama:    ollama,

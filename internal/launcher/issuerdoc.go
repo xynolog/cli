@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // issuerDocumentPath: where the issuer's document is kept.
@@ -21,7 +22,7 @@ func issuerDocumentPath() string {
 // issuerDocument: the issuer's document as a command read it.
 type issuerDocument struct {
 	path string
-	spec stack.IssuerSpec
+	spec api.IssuerSpec
 	// fromCatalog: there was no document. This command wrote the catalog's,
 	// or, in a dry run, plans with what a start would write.
 	fromCatalog bool
@@ -29,20 +30,20 @@ type issuerDocument struct {
 
 // catalogIssuer: the issuer's document as the launcher writes it, from its
 // catalog: Keycloak and its PostgreSQL, each on its product's port.
-func catalogIssuer() stack.Issuer {
+func catalogIssuer() api.Issuer {
 	keycloak := descriptorFor("identity", "keycloak")
 	postgres := descriptorFor("identity-store", "postgres")
-	dbImage, dbResources, dbPort := postgres.image, limits(postgres.mem), postgres.defaultPort
-	return stack.Issuer{
-		ApiVersion: stack.APIVersion,
-		Kind:       "Issuer",
-		Metadata:   stack.Metadata{Name: "issuer"},
-		Spec: stack.IssuerSpec{
+	dbImage, dbResources, dbPort := api.Image(postgres.image), limits(postgres.mem), postgres.defaultPort
+	return api.Issuer{
+		ApiVersion: api.StackApiVersionXynologOrgV1alpha1,
+		Kind:       api.IssuerKindIssuer,
+		Metadata:   api.Metadata{Name: "issuer"},
+		Spec: api.IssuerSpec{
 			Type:      "keycloak",
-			Image:     keycloak.image,
+			Image:     api.Image(keycloak.image),
 			Resources: limits(keycloak.mem),
 			Port:      keycloak.defaultPort,
-			Database: stack.IssuerDatabase{
+			Database: api.IssuerSpecDatabase{
 				Type: "postgres", Name: "keycloak", User: "postgres",
 				Image: &dbImage, Resources: &dbResources, Port: &dbPort,
 			},
@@ -79,7 +80,7 @@ func writeIssuerPort(port int) error {
 	if text, err = stack.SetScalar(text, []string{"spec", "port"}, strconv.Itoa(port)); err != nil {
 		return err
 	}
-	_, err = writeStateHomeDocument[stack.Issuer](doc.path, "Issuer", text, false)
+	_, err = writeStateHomeDocument[api.Issuer](doc.path, "Issuer", text, false)
 	return err
 }
 

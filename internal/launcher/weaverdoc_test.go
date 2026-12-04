@@ -24,7 +24,7 @@ func externalGraph(st *stack.Stack) {
 	g := &st.KnowledgeIndex.Spec.Graph
 	g.Image, g.Resources = nil, nil
 	g.Username = "xynolog"
-	g.External = &stack.KnowledgeIndexGraphExternal{Uri: "bolt://graph.internal:7687", Password: stack.SecretRef{FromEnv: "GRAPH_PASSWORD"}}
+	g.External = &api.KnowledgeIndexSpecGraphExternal{Uri: "bolt://graph.internal:7687", Password: api.SecretRef{FromEnv: "GRAPH_PASSWORD"}}
 }
 
 func weaverDocumentFrom(t *testing.T, b []byte) (api.WeaverConfig, api.Neo4jGraphConfig) {

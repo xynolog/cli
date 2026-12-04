@@ -15,13 +15,14 @@ import (
 
 	"github.com/xynolog/cli/internal/launcher/stack"
 	xynolog "github.com/xynolog/sdk/go"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // trustExternalIssuer: st trusting an issuer somebody else runs, and so not
 // the shared one, nor the PostgreSQL it keeps its realms in.
 func trustExternalIssuer(st *stack.Stack, typ, url string) {
 	st.KnowledgeBase.Spec.Issuer.Shared = nil
-	st.KnowledgeBase.Spec.Issuer.External = &stack.StackKnowledgeBaseIssuerExternal{Type: typ, Url: url}
+	st.KnowledgeBase.Spec.Issuer.External = &api.StackKnowledgeBaseSpecIssuerExternal{Type: typ, Url: url}
 }
 
 func TestDerivePlanIdentityKeycloakProvided(t *testing.T) {

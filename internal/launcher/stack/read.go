@@ -7,7 +7,7 @@
 // protocol/specs/src/kb-identity/ (schemas_gen.go carries their text), the schema
 // protocol/specs/src/stack/cases.json states its cases against, so the schema
 // alone decides a document's shape. Only a document that holds to it is
-// decoded into its type (types_gen.go).
+// decoded into its type, the Go SDK's (package api).
 package stack
 
 import (

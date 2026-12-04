@@ -19,7 +19,7 @@ import (
 func voyageEmbedding(st *stack.Stack) {
 	e := &st.KnowledgeIndex.Spec.Embedding
 	e.Type, e.Model, e.Endpoint = "voyage", "voyage-3", nil
-	e.ApiKey = &stack.SecretRef{FromEnv: "VOYAGE_API_KEY"}
+	e.ApiKey = &api.SecretRef{FromEnv: "VOYAGE_API_KEY"}
 }
 
 func smelterDocumentFrom(t *testing.T, b []byte) api.SmelterConfig {
@@ -64,7 +64,7 @@ func shapeOf[T any](t *testing.T, union json.Marshaler) T {
 func externalVectors(st *stack.Stack) {
 	v := &st.KnowledgeIndex.Spec.Vectors
 	v.Shared, v.Image, v.Resources = nil, nil, nil
-	v.External = &stack.KnowledgeIndexVectorsExternal{Host: "qdrant.internal", Port: 7000, SmelterToken: stack.SecretRef{FromEnv: "VECTORS_SMELTER_TOKEN"}, LibrarianToken: stack.SecretRef{FromEnv: "VECTORS_LIBRARIAN_TOKEN"}}
+	v.External = &api.KnowledgeIndexSpecVectorsExternal{Host: "qdrant.internal", Port: 7000, SmelterToken: api.SecretRef{FromEnv: "VECTORS_SMELTER_TOKEN"}, LibrarianToken: api.SecretRef{FromEnv: "VECTORS_LIBRARIAN_TOKEN"}}
 }
 
 // Every address is the placement's, each union the one shape its `type` names,
@@ -173,7 +173,7 @@ func TestSmelterDocumentStatesWhatSomebodyElseRunsAsWritten(t *testing.T) {
 	externalVectors(st)
 	endpoint := "http://ollama.internal:11434"
 	st.KnowledgeIndex.Spec.Embedding.Endpoint = &endpoint
-	st.KnowledgeBase.Spec.Archivist.Address = &stack.HostPort{Host: "archivist.internal", Port: 9999}
+	st.KnowledgeBase.Spec.Archivist.Address = &api.HostPort{Host: "archivist.internal", Port: 9999}
 	p := placed(t, st)
 	doc := smelterDocumentOf(t, p)
 	if got := shapeOf[api.QdrantVectorsConfig](t, doc.Vectors); got.Host != "qdrant.internal" || got.Port != 7000 || got.TokenEnv != "VECTORS_SMELTER_TOKEN" {

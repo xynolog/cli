@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
-	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // keepBlocks writes a registry of one row per path, each keeping the block
@@ -209,7 +209,7 @@ func TestABlockLeavesTheSharedQdrantWhereItsDocumentSays(t *testing.T) {
 // block.
 func TestABlockLeavesAnExternalDaemonWhereItsDocumentSays(t *testing.T) {
 	st := fixtureStack(t, "ollama-gemma")
-	st.KnowledgeIndex.Spec.Graph.External = &stack.KnowledgeIndexGraphExternal{Uri: "bolt://graph.example.org:7687"}
+	st.KnowledgeIndex.Spec.Graph.External = &api.KnowledgeIndexSpecGraphExternal{Uri: "bolt://graph.example.org:7687"}
 	plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 1)
 	if err != nil {
 		t.Fatal(err)

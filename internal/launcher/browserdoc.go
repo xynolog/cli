@@ -10,12 +10,13 @@ import (
 
 	"github.com/xynolog/cli"
 	"github.com/xynolog/cli/internal/launcher/stack"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // browserDocument: the Browser's document as a command read it.
 type browserDocument struct {
 	path string
-	spec stack.BrowserSpec
+	spec api.BrowserSpec
 	// fromCatalog: there was no document. This command wrote the catalog's,
 	// or, in a dry run, plans with what a start would write.
 	fromCatalog bool
@@ -29,14 +30,14 @@ func browserDocumentPath() string {
 
 // catalogBrowser: the Browser's document as the launcher writes it, from its
 // catalog, as `xynolog init` writes a knowledge base's.
-func catalogBrowser() stack.Browser {
+func catalogBrowser() api.Browser {
 	d := xynologDescriptor("browser")
-	return stack.Browser{
-		ApiVersion: stack.APIVersion,
-		Kind:       "Browser",
-		Metadata:   stack.Metadata{Name: "browser"},
-		Spec: stack.BrowserSpec{
-			Image:     xynologImage("browser", cli.ImagesTag()),
+	return api.Browser{
+		ApiVersion: api.StackApiVersionXynologOrgV1alpha1,
+		Kind:       api.BrowserKindBrowser,
+		Metadata:   api.Metadata{Name: "browser"},
+		Spec: api.BrowserSpec{
+			Image:     api.Image(xynologImage("browser", cli.ImagesTag())),
 			Resources: limits(d.mem),
 			Port:      d.defaultPort,
 		},

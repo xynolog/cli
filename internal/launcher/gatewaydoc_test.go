@@ -15,10 +15,10 @@ import (
 func externalBroker(st *stack.Stack) {
 	m := &st.KnowledgeBase.Spec.Messaging
 	m.Image, m.Resources = nil, nil
-	m.External = &stack.StackKnowledgeBaseMessagingExternal{
+	m.External = &api.StackKnowledgeBaseSpecMessagingExternal{
 		Servers:  "nats.internal:4222",
-		User:     stack.SecretRef{FromEnv: "BROKER_USER"},
-		Password: stack.SecretRef{FromEnv: "BROKER_PASSWORD"},
+		User:     api.SecretRef{FromEnv: "BROKER_USER"},
+		Password: api.SecretRef{FromEnv: "BROKER_PASSWORD"},
 	}
 }
 
@@ -160,7 +160,7 @@ func TestGatewayDocumentNamesTheBrokersPair(t *testing.T) {
 // is where the KnowledgeBase says.
 func TestGatewayDocumentReachesTheArchivistTheKnowledgeBaseStates(t *testing.T) {
 	st := fixtureStack(t, "ollama-gemma")
-	st.KnowledgeBase.Spec.Archivist.Address = &stack.HostPort{Host: "archivist.internal", Port: 9999}
+	st.KnowledgeBase.Spec.Archivist.Address = &api.HostPort{Host: "archivist.internal", Port: 9999}
 	doc := gatewayDocumentOf(t, placed(t, st))
 	if doc.Archivist.Host != "archivist.internal" || doc.Archivist.Port != 9999 {
 		t.Errorf("archivist = %+v, want the stated address", doc.Archivist)

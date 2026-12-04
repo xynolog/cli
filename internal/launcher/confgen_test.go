@@ -69,7 +69,7 @@ func TestGeneratedRefinementExampleNamesAJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(files[filepath.Join(stack.InferenceDir, "anthropic.yaml")])
-	inference, err := stack.Parse[stack.Inference]("anthropic.yaml", "Inference", []byte(text))
+	inference, err := stack.Parse[api.Inference]("anthropic.yaml", "Inference", []byte(text))
 	if err != nil {
 		t.Fatalf("the example breaks the document: %v", err)
 	}
