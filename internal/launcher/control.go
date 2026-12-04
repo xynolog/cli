@@ -7,8 +7,8 @@ package launcher
 // launcher's commands, run by the same code the command runs, with the
 // request's UI saying its lines as the request's progress. The methods, their
 // schemas and the notifications are protocol/specs/src/control's: their types
-// are the SDK's api package's, and their schemas are generated into
-// control_schemas_gen.go.
+// are the SDK's api package's, their rows its control package's, and their
+// schemas' text its schematexts package's.
 //
 // stdout is the protocol's alone: the process's os.Stdout and os.Stderr are
 // pipes while it serves, and what an operation prints to either is its
@@ -33,6 +33,7 @@ import (
 	"syscall"
 
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/control"
 )
 
 const controlUsage = `Usage: xynolog control
@@ -43,18 +44,6 @@ way a person drives its commands; protocol/contract/LAUNCHER-CONTROL.md is its
 contract. It serves until stdin ends, then waits for every request in flight
 to end, and exits.
 `
-
-// controlMethod and controlNotification: a row of the tables
-// control_schemas_gen.go generates from protocol/specs/src/control/methods.json.
-type controlMethod struct {
-	name, params, result string
-	exclusive            bool
-	sends                []string
-}
-
-type controlNotification struct {
-	name, from, params string
-}
 
 // Control implements `xynolog control`.
 func Control(args []string) int {
@@ -125,7 +114,7 @@ type controlServer struct {
 type controlRequest struct {
 	id     api.RequestId
 	key    string
-	method controlMethod
+	method control.MethodRow
 	params json.RawMessage
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -328,7 +317,7 @@ func (s *controlServer) receive(line []byte) {
 	}
 	s.inFlight[key] = req
 	s.mu.Unlock()
-	if method.exclusive {
+	if method.Exclusive {
 		req.turn = s.turns.take()
 	}
 	s.handlers.Add(1)
@@ -350,13 +339,13 @@ func requestKey(id json.RawMessage) (string, bool) {
 	return "", false
 }
 
-func controlMethodNamed(name string) (controlMethod, bool) {
-	for _, m := range controlMethods {
-		if m.name == name {
+func controlMethodNamed(name string) (control.MethodRow, bool) {
+	for _, m := range control.Methods {
+		if m.Name == name {
 			return m, true
 		}
 	}
-	return controlMethod{}, false
+	return control.MethodRow{}, false
 }
 
 // notified handles a notification from the client: a cancellation. Any other
@@ -393,9 +382,9 @@ func (s *controlServer) notified(method string, params json.RawMessage) {
 }
 
 func controlNotificationSchema(name string) string {
-	for _, n := range controlNotifications {
-		if n.name == name {
-			return n.params
+	for _, n := range control.Notifications {
+		if n.Name == name {
+			return n.ParamsSchema
 		}
 	}
 	panic("no notification " + name + " in protocol/specs/src/control/methods.json")
@@ -446,7 +435,7 @@ func (req *controlRequest) endTurn() {
 	}
 	s := req.server
 	if err := os.Chdir(s.home); err != nil {
-		fmt.Fprintf(s.diag, "✗ control: cannot return to %s after %s: %v\n", s.home, req.method.name, err)
+		fmt.Fprintf(s.diag, "✗ control: cannot return to %s after %s: %v\n", s.home, req.method.Name, err)
 	}
 	s.drain()
 	s.mu.Lock()
@@ -461,7 +450,7 @@ func (req *controlRequest) endTurn() {
 // cancelledFailure: what a cancelled request is answered with.
 func cancelledFailure(req *controlRequest) *controlFailure {
 	f := &controlFailure{code: api.ControlErrorCodeCancelled, message: "cancelled by the client"}
-	if req.method.name == "stack.start" {
+	if req.method.Name == "stack.start" {
 		mayStillRun := true
 		f.mayStillRun = &mayStillRun
 		f.message = "cancelled by the client: the launcher stopped waiting, and stopped nothing it started"
@@ -486,12 +475,12 @@ func (s *controlServer) answer(req *controlRequest, result any, failure *control
 	}
 	text, err := json.Marshal(result)
 	if err == nil {
-		if fault := s.schemas.check(req.method.result, text); fault != nil {
-			err = fmt.Errorf("its result does not hold to %s: %s", req.method.result, fault.message)
+		if fault := s.schemas.check(req.method.ResultSchema, text); fault != nil {
+			err = fmt.Errorf("its result does not hold to %s: %s", req.method.ResultSchema, fault.message)
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(s.diag, "✗ control: %s: %v\n", req.method.name, err)
+		fmt.Fprintf(s.diag, "✗ control: %s: %v\n", req.method.Name, err)
 		s.reply(req.id, nil, (&controlFailure{code: api.ControlErrorCodeFailed, message: "the launcher could not answer: " + err.Error(), rpcCode: api.ControlRpcCodeInternalError}).rpc())
 		return
 	}
@@ -515,8 +504,8 @@ func (s *controlServer) reply(id json.Marshaler, result json.RawMessage, failure
 		failure.Message = scrubSecrets(failure.Message)
 		if failure.Data != nil {
 			data, _ := json.Marshal(failure.Data)
-			if fault := s.schemas.check(controlErrorDataSchema, data); fault != nil {
-				said := fmt.Sprintf("an error's data does not hold to %s: %s", controlErrorDataSchema, fault.message)
+			if fault := s.schemas.check(control.ErrorDataSchema, data); fault != nil {
+				said := fmt.Sprintf("an error's data does not hold to %s: %s", control.ErrorDataSchema, fault.message)
 				fmt.Fprintf(s.diag, "✗ control: %s\n", said)
 				failure = (&controlFailure{code: api.ControlErrorCodeFailed, message: "the launcher could not answer: " + said, rpcCode: api.ControlRpcCodeInternalError}).rpc()
 			}
@@ -537,7 +526,7 @@ func (s *controlServer) notify(req *controlRequest, method string, params any) {
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(s.diag, "✗ control: a %s of %s does not hold to its schema, and is not sent: %v\n", method, req.method.name, err)
+		fmt.Fprintf(s.diag, "✗ control: a %s of %s does not hold to its schema, and is not sent: %v\n", method, req.method.Name, err)
 		return
 	}
 	s.mu.Lock()

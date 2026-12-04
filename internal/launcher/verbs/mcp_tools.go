@@ -1,6 +1,6 @@
 package verbs
 
-// mcp_tools.go — the work of each of `xynolog mcp`'s tools (mcp-tools.json
+// mcp_tools.go — the work of each of `xynolog mcp`'s tools (mcptools.Tools
 // names them, and the SDK methods each calls). A tool's arguments are read
 // into the SDK's generated types after its input schema has held them, and
 // each is passed on as it was given: one the caller left out is left out, and
@@ -30,8 +30,8 @@ type listedKnowledgeBase struct {
 	ForwardUp  *bool  `json:"forwardUp,omitempty"`
 }
 
-// mcpHandlers: each tool's work, by the tool's name. TestMCPToolsCensus holds
-// it to the tools both ways.
+// mcpHandlers: each tool's work, by the tool's name. TestMCPHandlersAreTheTools
+// holds it to the tools both ways.
 var mcpHandlers = map[string]mcpHandler{
 	"knowledge_bases": handle(func(_ context.Context, _ mcpCall, _ struct{}) (mcpAnswer, error) {
 		known, err := launcher.SignedInKnowledgeBases()

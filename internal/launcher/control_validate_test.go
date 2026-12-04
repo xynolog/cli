@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/control"
 )
 
 // A control error's code is held to the vocabulary its schema's
@@ -16,7 +17,7 @@ func TestControlErrorCodesAreOfTheVocabularyTheirSchemaNames(t *testing.T) {
 		t.Fatalf("the control schemas do not compile: %v", err)
 	}
 	for _, code := range api.CodeVocabularies["control"] {
-		if fault := schemas.check(controlErrorDataSchema, []byte(`{"code":"`+code+`","retryable":false}`)); fault != nil {
+		if fault := schemas.check(control.ErrorDataSchema, []byte(`{"code":"`+code+`","retryable":false}`)); fault != nil {
 			t.Errorf("%s, a code of control, is refused: %s", code, fault.message)
 		}
 	}
@@ -24,7 +25,7 @@ func TestControlErrorCodesAreOfTheVocabularyTheirSchemaNames(t *testing.T) {
 	if slices.Contains(api.CodeVocabularies["control"], foreign) {
 		t.Fatalf("%s is a code of control as well as of busRequest", foreign)
 	}
-	fault := schemas.check(controlErrorDataSchema, []byte(`{"code":"`+foreign+`","retryable":false}`))
+	fault := schemas.check(control.ErrorDataSchema, []byte(`{"code":"`+foreign+`","retryable":false}`))
 	if fault == nil {
 		t.Fatalf("%s, a code of busRequest, is taken as a control error's code", foreign)
 	}

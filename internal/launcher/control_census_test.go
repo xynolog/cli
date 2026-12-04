@@ -23,6 +23,7 @@ import (
 	"github.com/xynolog/cli/internal/launcher/harness"
 
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/control"
 )
 
 func readControlSpec(t *testing.T, name string, into any) {
@@ -61,7 +62,7 @@ func readCLITable(t *testing.T) map[string]cliCommand {
 	return table.Commands
 }
 
-// packageFiles: the package's own source, parsed: no test, nothing generated.
+// packageFiles: the package's own source, parsed, its tests aside.
 func packageFiles(t *testing.T) []*ast.File {
 	t.Helper()
 	names, err := filepath.Glob("*.go")
@@ -71,7 +72,7 @@ func packageFiles(t *testing.T) []*ast.File {
 	var files []*ast.File
 	fset := gotoken.NewFileSet()
 	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, nil, 0)
@@ -300,7 +301,7 @@ func TestControlCLICensus(t *testing.T) {
 // target is set whole, as each kind of it is.
 func sampleParams(t *testing.T, file string, path []string) []map[string]any {
 	t.Helper()
-	base := func() map[string]any { return map[string]any{"apiVersion": controlAPIVersion} }
+	base := func() map[string]any { return map[string]any{"apiVersion": api.ApiVersionControlXynologOrgV1alpha1} }
 	if path[0] == "target" {
 		p := base()
 		switch path[1] {
@@ -359,7 +360,7 @@ func TestControlArgvCensus(t *testing.T) {
 	for _, name := range []string{"start", "stop"} {
 		cmd := commands[name]
 		build := builders[cmd.Method]
-		bare, _ := json.Marshal(map[string]any{"apiVersion": controlAPIVersion})
+		bare, _ := json.Marshal(map[string]any{"apiVersion": api.ApiVersionControlXynologOrgV1alpha1})
 		if args := build(bare); len(args) != 0 {
 			t.Errorf("%s of no options is %v, want the bare command", cmd.Method, args)
 		}
@@ -496,8 +497,8 @@ func TestEveryControlCodeIsUsed(t *testing.T) {
 // Each method of methods.json has a handler, and each handler a method.
 func TestEveryControlMethodHasAHandler(t *testing.T) {
 	var methods, handled []string
-	for _, m := range controlMethods {
-		methods = append(methods, m.name)
+	for _, m := range control.Methods {
+		methods = append(methods, m.Name)
 	}
 	for name := range controlHandlers {
 		handled = append(handled, name)

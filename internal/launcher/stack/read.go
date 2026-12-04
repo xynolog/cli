@@ -4,10 +4,10 @@
 // and is kept in the launcher's state home.
 //
 // A document is held to its schema in protocol/specs/src/stack/ or
-// protocol/specs/src/kb-identity/ (schemas_gen.go carries their text), the schema
-// protocol/specs/src/stack/cases.json states its cases against, so the schema
-// alone decides a document's shape. Only a document that holds to it is
-// decoded into its type, the Go SDK's (package api).
+// protocol/specs/src/kb-identity/ (the Go SDK's schematexts carries their
+// text), the schema protocol/specs/src/stack/cases.json states its cases
+// against, so the schema alone decides a document's shape. Only a document that
+// holds to it is decoded into its type, the Go SDK's (package api).
 package stack
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
+	"github.com/xynolog/sdk/go/schematexts"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -145,12 +146,12 @@ func (c *compiledSchemas) compile(url string) (*jsonschema.Schema, error) {
 	return c.with.Compile(url)
 }
 
-// compiled: each kind's schema, compiled once from the text schemas_gen.go
-// carries, each under the $id a reference names it by.
+// compiled: each kind's schema, compiled once from the text the Go SDK's
+// schematexts carries, each under the $id a reference names it by.
 var compiled = sync.OnceValues(func() (*compiledSchemas, error) {
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
-	for id, text := range schemaFiles {
+	for id, text := range schematexts.StackSchemas {
 		document, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", id, err)
@@ -160,7 +161,7 @@ var compiled = sync.OnceValues(func() (*compiledSchemas, error) {
 		}
 	}
 	schemas := &compiledSchemas{kinds: map[string]*jsonschema.Schema{}, with: compiler}
-	for name, id := range schemaOf {
+	for name, id := range schematexts.StackKindSchemas {
 		schema, err := compiler.Compile(id)
 		if err != nil {
 			return nil, err

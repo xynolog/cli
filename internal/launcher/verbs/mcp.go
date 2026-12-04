@@ -5,10 +5,11 @@ package verbs
 //
 // Every tool acts as whoever `xynolog login` signed in, through a session
 // that renews itself (launcher.Sessions), one for each knowledge base. The
-// tools are a curated set (mcp-tools.json); their schemas are the spec's
-// (mcp_tools_gen.go). A call is held to its tool's input schema before
-// anything is sent, and every fault in it is named in one refusal; nothing
-// the caller did not state is sent. The protocol's own stdout carries the
+// tools are Protocol's curated set (protocol/specs/src/mcp/tools.json), each
+// with its schemas made self-contained, as the Go SDK's mcptools carries
+// them. A call is held to its tool's input schema before anything is sent,
+// and every fault in it is named in one refusal; nothing the caller did not
+// state is sent. The protocol's own stdout carries the
 // protocol and nothing else: everything else this process prints goes to
 // stderr.
 
@@ -19,7 +20,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -30,6 +30,7 @@ import (
 	launcher "github.com/xynolog/cli/internal/launcher"
 
 	xynolog "github.com/xynolog/sdk/go"
+	"github.com/xynolog/sdk/go/mcptools"
 )
 
 const mcpUsage = `Usage: xynolog mcp
@@ -77,35 +78,9 @@ func MCP(args []string) int {
 	return 0
 }
 
-// mcpTool is one tool, as mcp_tools_gen.go states it.
-type mcpTool struct {
-	Name        string          `json:"name"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Calls       []string        `json:"calls"`
-	ReadOnly    bool            `json:"readOnly"`
-	Destructive bool            `json:"destructive"`
-	Input       json.RawMessage `json:"input"`
-	Output      json.RawMessage `json:"output"`
-}
-
 // takesKb: a tool that calls an SDK method is for one knowledge base, which
 // its `kb` names.
-func (t mcpTool) takesKb() bool { return len(t.Calls) > 0 }
-
-// mcpTools is mcp_tools_gen.go's document: every tool, and every SDK method
-// no tool calls, with its reason.
-type mcpTools struct {
-	Tools   []mcpTool         `json:"tools"`
-	LeftOut map[string]string `json:"leftOut"`
-}
-
-// mcpDocument is mcp_tools_gen.go's document, read once.
-var mcpDocument = sync.OnceValues(func() (mcpTools, error) {
-	var document mcpTools
-	err := json.Unmarshal([]byte(mcpToolsDocument), &document)
-	return document, err
-})
+func takesKb(tool mcptools.Tool) bool { return len(tool.Calls) > 0 }
 
 // english is how a schema's refusal is worded.
 var english = message.NewPrinter(language.English)
@@ -131,7 +106,7 @@ type mcpAnswer struct {
 }
 
 // mcpHandler is one tool's work. arguments is the Go type its arguments are
-// read into, which TestMCPToolsCensus holds to the tool's input schema.
+// read into, which TestMCPHandlersAreTheTools holds to the tool's input schema.
 type mcpHandler struct {
 	arguments any
 	run       func(ctx context.Context, call mcpCall) (mcpAnswer, error)
@@ -156,10 +131,6 @@ type mcpRefusal struct{ said string }
 func (r *mcpRefusal) Error() string { return r.said }
 
 func newMCPServer(sessions *launcher.Sessions) (*mcp.Server, error) {
-	document, err := mcpDocument()
-	if err != nil {
-		return nil, fmt.Errorf("the tools' document cannot be read: %w", err)
-	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "xynolog", Title: "Xynolog", Version: launcher.BuildVersion}, &mcp.ServerOptions{
 		Instructions: "Xynolog knowledge bases: resources, the annotations on them, and the links between them. " +
 			"knowledge_bases lists the ones this machine signed in to; every other tool takes one as kb.",
@@ -167,18 +138,18 @@ func newMCPServer(sessions *launcher.Sessions) (*mcp.Server, error) {
 	})
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
-	for _, tool := range document.Tools {
+	for _, tool := range mcptools.Tools {
 		handler, has := mcpHandlers[tool.Name]
 		if !has {
 			return nil, fmt.Errorf("the tool %s has no handler", tool.Name)
 		}
-		input, err := compileSchema(compiler, tool.Name, "input", tool.Input)
+		input, err := compileSchema(compiler, tool.Name, "input", json.RawMessage(tool.Input))
 		if err != nil {
 			return nil, err
 		}
 		var output *jsonschema.Schema
-		if len(tool.Output) > 0 {
-			if output, err = compileSchema(compiler, tool.Name, "output", tool.Output); err != nil {
+		if tool.Output != nil {
+			if output, err = compileSchema(compiler, tool.Name, "output", json.RawMessage(*tool.Output)); err != nil {
 				return nil, err
 			}
 		}
@@ -189,20 +160,20 @@ func newMCPServer(sessions *launcher.Sessions) (*mcp.Server, error) {
 }
 
 // mcpListing is how tools/list gives a tool.
-func mcpListing(tool mcpTool) *mcp.Tool {
+func mcpListing(tool mcptools.Tool) *mcp.Tool {
 	listed := &mcp.Tool{
 		Name:        tool.Name,
 		Title:       tool.Title,
 		Description: tool.Description,
-		InputSchema: tool.Input,
+		InputSchema: json.RawMessage(tool.Input),
 		Annotations: &mcp.ToolAnnotations{Title: tool.Title, ReadOnlyHint: tool.ReadOnly},
 	}
 	if !tool.ReadOnly {
 		destructive := tool.Destructive
 		listed.Annotations.DestructiveHint = &destructive
 	}
-	if len(tool.Output) > 0 {
-		listed.OutputSchema = tool.Output
+	if tool.Output != nil {
+		listed.OutputSchema = json.RawMessage(*tool.Output)
 	}
 	return listed
 }
@@ -227,7 +198,7 @@ func compileSchema(compiler *jsonschema.Compiler, tool, which string, text json.
 // input schema first, and refused with every fault named; then its knowledge
 // base's session is taken (mcpSession), and its work run. A failure of the
 // work is the tool's error, which the model is given, never a protocol error.
-func mcpToolHandler(sessions *launcher.Sessions, tool mcpTool, handler mcpHandler, input, output *jsonschema.Schema) mcp.ToolHandler {
+func mcpToolHandler(sessions *launcher.Sessions, tool mcptools.Tool, handler mcpHandler, input, output *jsonschema.Schema) mcp.ToolHandler {
 	return func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := request.Params.Arguments
 		if len(args) == 0 || string(args) == "null" {
@@ -237,7 +208,7 @@ func mcpToolHandler(sessions *launcher.Sessions, tool mcpTool, handler mcpHandle
 			return mcpError("The arguments were refused, and nothing was sent:\n" + strings.Join(faults, "\n")), nil
 		}
 		call := mcpCall{args: args, request: request}
-		if tool.takesKb() {
+		if takesKb(tool) {
 			var refused error
 			if call.kb, refused = chosenKb(args); refused == nil {
 				call.session, refused = mcpSession(sessions, call.kb)

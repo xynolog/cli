@@ -950,13 +950,12 @@ the other clients' form. What the server does that a verb does not:
   `kb` goes no further than choosing the client: no request to a gateway
   carries it. A session the SDK reports over ends that call, and the next one
   is refused at once, naming `xynolog login`, without asking the issuer again.
-- **The tools are a curated set**, named by the verbs, in
-  `internal/launcher/verbs/mcp-tools.json`, which names the SDK methods each tool calls
-  and gives a reason for every method of the client surface no tool calls.
-  Each tool's input and output schema is the spec's, made self-contained in
-  `mcp_tools_gen.go` by `make generate`, and CI fails when either drifts.
-  `TestMCPToolsCensus` holds the table to
-  `protocol/specs/src/client/surface.json` both ways.
+- **The tools are a curated set**, named by the verbs, in Protocol's
+  `specs/src/mcp/tools.json`, which names the SDK methods each tool calls and
+  gives a reason for every method of the client surface no tool calls;
+  Protocol holds it to `specs/src/client/surface.json` both ways. The launcher
+  serves the Go SDK's `mcptools.Tools`, each tool's input and output schema the
+  spec's, made self-contained.
 - **A call is checked before anything is sent**, and a refusal names every
   fault at once: the MCP library's typed tools stop at the first, so each tool
   validates its own call with the JSON Schema library the launcher's documents
@@ -1006,10 +1005,9 @@ SIGTERM and then SIGKILL 15 seconds later, or SIGKILL at once. A stop of the
 knowledge base removes every instance a launcher left behind.
 
 - **The spec is `protocol/specs/src/control`.** `methods.json` names each
-  method and, by `$id`, the schemas of its params and result.
-  `make generate` writes the launcher's types and the schemas it validates
-  against; Desktop generates its own types from the same
-  spec. Each repository's CI fails when its generated files drift.
+  method and, by `$id`, the schemas of its params and result. The launcher
+  takes its types and the schemas it validates against from the Go SDK,
+  which is generated from that spec; the launcher generates nothing.
 - **Every command-line option has a stated place in the API.** `cli.json`
   maps each option to a params field or a method, or says why it has none.
   `TestControlCLICensus` holds each command's parser to that table both ways.
@@ -1234,8 +1232,6 @@ make        # build darwin, linux, and windows binaries for amd64 and arm64
 make help   # list build, verification, and cleanup targets
 make test   # run all package tests
 make vet    # run go vet
-make generate         # write the generated Go with the pinned SDK's generator
-make check-generated  # fail when a committed generated file drifts
 make clean  # remove generated build and staged SDK artifacts
 ```
 

@@ -1,10 +1,10 @@
 name: CI
 
-# Every pull request, merge queue entry and push: the checks (generated code,
-# vet for each release platform, the build); internal/... on macOS, Linux and
-# Windows; and cmd/xynolog's scenarios on Linux, split by test name across
-# three runners. The whole suite on all three systems, with coverage, runs
-# nightly when main has moved since the last full run, or by dispatch.
+# Every pull request, merge queue entry and push: the checks (vet for each
+# release platform, the build); internal/... on macOS, Linux and Windows; and
+# cmd/xynolog's scenarios on Linux, split by test name across three runners.
+# The whole suite on all three systems, with coverage, runs nightly when main
+# has moved since the last full run, or by dispatch.
 on:
   pull_request:
   merge_group:
@@ -54,15 +54,14 @@ jobs:
           if [ "$full_runs" -eq 0 ]; then echo due=true; else echo due=false; fi >> "$GITHUB_OUTPUT"
 
   # upstream.lock.json names each upstream release by the commit its tag names,
-  # and the job yields the SDK bundle as the artifact sdk-artifacts. codegen is
-  # the generator check-generated runs.
+  # and the job yields the SDK bundle as the artifact sdk-artifacts.
   sdk:
     name: Upstream lock and SDK bundle
     needs: nightly-due
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.nightly-due.outputs.due == 'true') }}
-    uses: xynolog/sdk/.github/workflows/upstream.yml@13446f82adc9b7577c55a0c2e11011694360c0f6
+    uses: xynolog/sdk/.github/workflows/upstream.yml@3df75c476f116dbddb0006d166ae815eae5392b6
     with:
-      languages: go codegen
+      languages: go
       release: false
 
   checks:
@@ -76,9 +75,15 @@ jobs:
           submodules: recursive
       - name: Make help lists every public target
         run: python3 build-tools/test_make_help.py --root .
+      # The cli generates nothing: what is generated from Protocol comes from
+      # the SDK it locks.
+      - name: No committed Go file says it is generated
+        run: |
+          if git grep -n -E '^// Code generated .* DO NOT EDIT\.$' -- '*.go'; then
+            echo "These files say they are generated; the cli takes generated code from the SDK" >&2
+            exit 1
+          fi
       - uses: ./.github/actions/sdk-go-proxy
-      - name: The generated Go is what the pinned SDK's generator writes
-        run: make check-generated SDK_ARTIFACTS="$RUNNER_TEMP/sdk-artifacts"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

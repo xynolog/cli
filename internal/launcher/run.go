@@ -777,7 +777,7 @@ signals it from elsewhere.
 // Run implements `xynolog run`.
 func Run(args []string) int {
 	u := NewUI(false)
-	p := api.ServiceRunParams{ApiVersion: controlAPIVersion, Target: api.LocalTarget{Kind: "local"},
+	p := api.ServiceRunParams{ApiVersion: api.ApiVersionControlXynologOrgV1alpha1, Target: api.LocalTarget{Kind: "local"},
 		Environment: map[string]string{}, Mounts: []string{}, PathFirst: []string{}, Ports: []int{}}
 	var runArgs []string
 	for i := 0; i < len(args); i++ {
@@ -891,7 +891,7 @@ settle on the way out is settled. The run answers with the instance's exit.
 // Signal implements `xynolog signal`.
 func Signal(args []string) int {
 	u := NewUI(false)
-	p := api.ServiceSignalParams{ApiVersion: controlAPIVersion, Target: api.LocalTarget{Kind: "local"}}
+	p := api.ServiceSignalParams{ApiVersion: api.ApiVersionControlXynologOrgV1alpha1, Target: api.LocalTarget{Kind: "local"}}
 	var positionals []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {

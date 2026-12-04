@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/control"
 )
 
 const (
@@ -73,7 +74,7 @@ func controlInitParamsJSON(t *testing.T, p api.RootsInitParams) []byte {
 }
 
 func controlInitRequest(ctx context.Context, p api.RootsInitParams) *controlRequest {
-	return &controlRequest{ctx: ctx, method: controlMethod{name: "roots.init"}, params: controlInitParamsJSONForRequest(p)}
+	return &controlRequest{ctx: ctx, method: control.MethodRow{Name: "roots.init"}, params: controlInitParamsJSONForRequest(p)}
 }
 
 func controlInitParamsJSONForRequest(p api.RootsInitParams) json.RawMessage {
@@ -108,7 +109,7 @@ func TestControlRootsInitRunsLauncherInitWithConfiguredFlags(t *testing.T) {
 	modelLight, embedding, configName := "llama3:lite", "nomic-embed-text", "ollama-local"
 	endpoint, ollamaBase, registry := "https://api.example.test", "http://localhost:11434", "registry.example.test"
 	p := api.RootsInitParams{
-		ApiVersion: controlAPIVersion, Path: root, Domain: "owner.github.io:research",
+		ApiVersion: api.ApiVersionControlXynologOrgV1alpha1, Path: root, Domain: "owner.github.io:research",
 		Name: &name, SiteName: &siteName, Inference: &inference, Model: &model, ModelLight: &modelLight,
 		Embedding: &embedding, ConfigName: &configName, AnthropicEndpoint: &endpoint,
 		OllamaBase: &ollamaBase, OllamaRegistry: &registry,

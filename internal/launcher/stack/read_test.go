@@ -10,6 +10,7 @@ import (
 
 	"github.com/xynolog/cli/internal/launcher/harness"
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/schematexts"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -118,11 +119,11 @@ func TestEveryCaseIsReadAsItSays(t *testing.T) {
 // title.
 func kindOf(t *testing.T, title string) string {
 	t.Helper()
-	for kind, id := range schemaOf {
+	for kind, id := range schematexts.StackKindSchemas {
 		var schema struct {
 			Title string `json:"title"`
 		}
-		if err := json.Unmarshal([]byte(schemaFiles[id]), &schema); err != nil {
+		if err := json.Unmarshal([]byte(schematexts.StackSchemas[id]), &schema); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
 		if schema.Title == title {

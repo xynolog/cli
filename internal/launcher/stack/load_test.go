@@ -145,8 +145,8 @@ func TestMarshalWritesADocumentThatReadsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.KnowledgeBase.ApiVersion != APIVersion {
-		t.Errorf("the fixture states apiVersion %q, and APIVersion is %q", st.KnowledgeBase.ApiVersion, APIVersion)
+	if st.KnowledgeBase.ApiVersion != api.StackApiVersionXynologOrgV1alpha1 {
+		t.Errorf("the fixture states apiVersion %q, not %q", st.KnowledgeBase.ApiVersion, api.StackApiVersionXynologOrgV1alpha1)
 	}
 	issuer, err := Read[api.Issuer](filepath.Join(repository, "internal", "launcher", "testdata", IssuerFile), "Issuer")
 	if err != nil {
