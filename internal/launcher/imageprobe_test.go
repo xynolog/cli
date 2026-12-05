@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
 	"github.com/xynolog/cli/internal/launcher/images"
 )
 
@@ -19,8 +20,10 @@ import (
 // The image is what actually runs, so the image wins any disagreement. That
 // is the whole of what this test says.
 func TestLauncherProbesWhatTheImageDeclares(t *testing.T) {
-	// The package is two directories below the repo root.
-	const root = "../.."
+	root, err := harness.Images()
+	if err != nil {
+		t.Fatal(err)
+	}
 	check := func(role, want string) {
 		t.Helper()
 		if got := healthEndpoint(role, driverXynolog, nil, exposure{}); got != want {

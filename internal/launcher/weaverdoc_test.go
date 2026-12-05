@@ -162,7 +162,7 @@ func TestEachKnowledgeBasesGraphIsInADatabaseOfItsOwn(t *testing.T) {
 // descriptor's, which the document carries, the launcher publishes and the
 // image probes.
 func TestWeaverDocumentIsWhereTheImageLooks(t *testing.T) {
-	df, err := os.ReadFile(serviceDockerfile("weaver"))
+	df, err := os.ReadFile(serviceDockerfile(t, "weaver"))
 	if err != nil {
 		t.Fatal(err)
 	}

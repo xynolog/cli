@@ -32,20 +32,58 @@ func Exe(name string) string {
 	return name
 }
 
+// local is the repository's .local directory, where make test and CI check out
+// the other repositories the tests read.
+func local() (string, error) {
+	_, here, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", fmt.Errorf("harness cannot say where its own source is")
+	}
+	return filepath.Join(filepath.Dir(here), "..", "..", "..", ".local"), nil
+}
+
 // ProtocolSpecs is Protocol's specs/src, in the checkout of the Protocol the
 // locked SDK's bundle records: build-tools' checkout-protocol.sh puts it at the
 // repository's .local/protocol, as make test and CI do. The error says it is
 // not there.
 func ProtocolSpecs() (string, error) {
-	_, here, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("harness cannot say where its own source is")
+	dir, err := local()
+	if err != nil {
+		return "", err
 	}
-	specs := filepath.Join(filepath.Dir(here), "..", "..", "..", ".local", "protocol", "specs", "src")
+	specs := filepath.Join(dir, "protocol", "specs", "src")
 	if _, err := os.Stat(specs); err != nil {
 		return "", fmt.Errorf("Protocol is not checked out at %s: make test checks out the one the locked SDK's bundle records (build-tools/checkout-protocol.sh): %w", specs, err)
 	}
 	return specs, nil
+}
+
+// Images is xynolog/images, checked out at the commit upstream.lock.json locks:
+// scripts/checkout-images.sh puts it at the repository's .local/images, as make
+// test and CI do. Its Dockerfiles, scripts and workflows are the images the
+// launcher runs, so the tests hold the launcher to them there. The error says
+// it is not there.
+func Images() (string, error) {
+	dir, err := local()
+	if err != nil {
+		return "", err
+	}
+	images := filepath.Join(dir, "images")
+	if _, err := os.Stat(images); err != nil {
+		return "", fmt.Errorf("xynolog/images is not checked out at %s: make test checks out the commit upstream.lock.json locks (scripts/checkout-images.sh): %w", images, err)
+	}
+	return images, nil
+}
+
+// ImagesFile is the path of path under Images. A test that reads an image's
+// files fails when xynolog/images is not checked out.
+func ImagesFile(t testing.TB, path ...string) string {
+	t.Helper()
+	images, err := Images()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(append([]string{images}, path...)...)
 }
 
 // ProtocolSpec is the path of path under ProtocolSpecs. A test that reads

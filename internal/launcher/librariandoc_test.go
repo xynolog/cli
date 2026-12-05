@@ -266,7 +266,7 @@ func TestLibrarianDocumentRefusesWhatItCannotBeWrittenFrom(t *testing.T) {
 // the descriptor's, which the document carries, the launcher publishes and the
 // image probes.
 func TestLibrarianDocumentIsWhereTheImageLooks(t *testing.T) {
-	df, err := os.ReadFile(serviceDockerfile("librarian"))
+	df, err := os.ReadFile(serviceDockerfile(t, "librarian"))
 	if err != nil {
 		t.Fatal(err)
 	}

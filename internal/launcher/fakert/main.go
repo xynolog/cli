@@ -11,6 +11,8 @@
 //	FAKERT_LOG               append-one-line-per-invocation argv log (the golden seam)
 //	FAKERT_DIR               scratch dir for serve pidfiles
 //	FAKERT_GIT_ROOT          `git rev-parse --show-toplevel` output; unset = not a repo
+//	FAKERT_IMAGES            a checkout of xynolog/images, whose Dockerfiles say what
+//	                         each of Xynolog's services serves
 //	FAKERT_LSOF_<port>       newline-separated PIDs "holding" the port, for lsof
 //	                         and for netstat; UNSET = answer for real, because
 //	                         a fake that calls a truly-held port "free" hides
@@ -2451,9 +2453,9 @@ func servedRoutes(container string) (func(string) bool, error) {
 		return exact(), nil
 	}
 	// One of ours: ask the image.
-	root := os.Getenv("FAKERT_REPO")
+	root := os.Getenv("FAKERT_IMAGES")
 	if root == "" {
-		return nil, fmt.Errorf("FAKERT_REPO is unset, so %s cannot read what its image serves", container)
+		return nil, fmt.Errorf("FAKERT_IMAGES is unset, so %s cannot read what its image serves", container)
 	}
 	p, err := images.HealthPath(root, svc)
 	if err != nil {

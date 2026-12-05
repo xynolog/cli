@@ -96,7 +96,7 @@ func TestDispatcherDocumentNamesAnExternalBrokersPair(t *testing.T) {
 // document already carries every address. Its health port is the descriptor's,
 // which the document carries and the image probes.
 func TestDispatcherDocumentIsWhereTheImageLooks(t *testing.T) {
-	df, err := os.ReadFile(serviceDockerfile("dispatcher"))
+	df, err := os.ReadFile(serviceDockerfile(t, "dispatcher"))
 	if err != nil {
 		t.Fatal(err)
 	}
