@@ -1,3 +1,6 @@
 [submodule "build-tools"]
 	path = build-tools
 	url = https://github.com/xynolog/build-tools.git
+[submodule "testdata/docs"]
+	path = testdata/docs
+	url = https://github.com/xynolog/docs.git

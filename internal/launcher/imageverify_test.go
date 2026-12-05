@@ -9,11 +9,9 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
-)
 
-// workflowsDir: the Xynolog service-image workflow fixtures. These are
-// source contracts, not xynolog workflows.
-var workflowsDir = filepath.Join("..", "..", "testdata", "xynolog-workflows")
+	"github.com/xynolog/cli/internal/launcher/harness"
+)
 
 // actionsWorkflow: what a workflow file says about what its jobs attest.
 type actionsWorkflow struct {
@@ -44,16 +42,16 @@ type serviceMatrix struct {
 var (
 	// stepImageOutput: a subject named by the image output of an earlier step.
 	stepImageOutput = regexp.MustCompile(`^\$\{\{ steps\.([A-Za-z0-9_-]+)\.outputs\.image \}\}$`)
-	// imageTagsPerService: a step that asks image-tags.sh for the image of
-	// the job's matrix service.
-	imageTagsPerService = regexp.MustCompile(`images/scripts/image-tags\.sh "\$\{\{ matrix\.service \}\}"`)
+	// imageTagsRun: a step that asks image-tags.sh for the image of a
+	// service, the job's matrix service or one it names.
+	imageTagsRun = regexp.MustCompile(`(?m)^scripts/image-tags\.sh ("\$\{\{ matrix\.service \}\}"|[a-z][a-z0-9-]*) `)
 )
 
 // imageTagsImage: the image image-tags.sh names for a service, $SERVICE
 // standing for the service.
 func imageTagsImage(t *testing.T) string {
 	t.Helper()
-	script, err := os.ReadFile(filepath.Join("..", "..", "images", "scripts", "image-tags.sh"))
+	script, err := os.ReadFile(harness.ImagesFile(t, "scripts", "image-tags.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +68,8 @@ func imageTagsImage(t *testing.T) string {
 func attestedImages(t *testing.T) map[string][]string {
 	t.Helper()
 	serviceImage := imageTagsImage(t)
-	files, err := os.ReadDir(workflowsDir)
+	workflows := harness.ImagesFile(t, ".github", "workflows")
+	files, err := os.ReadDir(workflows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +78,7 @@ func attestedImages(t *testing.T) map[string][]string {
 		if ext := filepath.Ext(f.Name()); ext != ".yml" && ext != ".yaml" {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(workflowsDir, f.Name()))
+		b, err := os.ReadFile(filepath.Join(workflows, f.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,20 +98,28 @@ func attestedImages(t *testing.T) map[string][]string {
 					images = []string{subject}
 				} else if m := stepImageOutput.FindStringSubmatch(subject); m != nil {
 					i := slices.IndexFunc(job.Steps, func(s actionsStep) bool { return s.ID == m[1] })
-					if i < 0 || !imageTagsPerService.MatchString(job.Steps[i].Run) {
-						t.Fatalf("%s, job %s: the subject %q is no image-tags.sh output for the matrix service", f.Name(), jobName, subject)
+					var asked []string
+					if i >= 0 {
+						asked = imageTagsRun.FindStringSubmatch(job.Steps[i].Run)
 					}
-					var matrix serviceMatrix
-					if err := job.Strategy.Matrix.Decode(&matrix); err != nil {
-						t.Fatalf("%s, job %s: the matrix: %v", f.Name(), jobName, err)
+					if asked == nil {
+						t.Fatalf("%s, job %s: the subject %q is no image-tags.sh output", f.Name(), jobName, subject)
 					}
-					for _, row := range matrix.Include {
-						matrix.Service = append(matrix.Service, row.Service)
+					services := []string{asked[1]}
+					if asked[1] == `"${{ matrix.service }}"` {
+						var matrix serviceMatrix
+						if err := job.Strategy.Matrix.Decode(&matrix); err != nil {
+							t.Fatalf("%s, job %s: the matrix: %v", f.Name(), jobName, err)
+						}
+						for _, row := range matrix.Include {
+							matrix.Service = append(matrix.Service, row.Service)
+						}
+						if len(matrix.Service) == 0 {
+							t.Fatalf("%s, job %s: the matrix names no service", f.Name(), jobName)
+						}
+						services = matrix.Service
 					}
-					if len(matrix.Service) == 0 {
-						t.Fatalf("%s, job %s: the matrix names no service", f.Name(), jobName)
-					}
-					for _, service := range matrix.Service {
+					for _, service := range services {
 						images = append(images, strings.ReplaceAll(serviceImage, "$SERVICE", service))
 					}
 				} else {

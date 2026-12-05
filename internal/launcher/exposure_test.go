@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // The bridge address the tests place Apple container's stack at.
@@ -277,18 +279,18 @@ func TestTheContainersDialTheirSideOfAPortAPersonDialsToo(t *testing.T) {
 }
 
 // The end-to-end suite runs in a container, and under Apple container its
-// bridge (images/e2e/e2e-localhost-bridge.mjs) forwards the suite's localhost
+// bridge (xynolog/images' e2e/e2e-localhost-bridge.mjs) forwards the suite's localhost
 // ports to the bridge address. Each must go where a container dials it: the
 // containers' side of a port a person dials too, on a role a container can
 // reach at all.
 func TestTheE2EBridgeForwardsWhereTheContainersDial(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "..", "images", "e2e", "e2e-localhost-bridge.mjs"))
+	src, err := os.ReadFile(harness.ImagesFile(t, "e2e", "e2e-localhost-bridge.mjs"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	stated := regexp.MustCompile(`const PORTS = \{([^}]*)\};`).FindSubmatch(src)
 	if stated == nil {
-		t.Fatal("images/e2e/e2e-localhost-bridge.mjs states no `const PORTS = { … };`")
+		t.Fatal("e2e/e2e-localhost-bridge.mjs states no `const PORTS = { … };`")
 	}
 	got := map[int]int{}
 	for _, pair := range regexp.MustCompile(`(\d+)\s*:\s*(\d+)`).FindAllSubmatch(stated[1], -1) {
@@ -321,7 +323,7 @@ func TestTheE2EBridgeForwardsWhereTheContainersDial(t *testing.T) {
 	// own, in whichever port block it has.
 	above := regexp.MustCompile(`\[gateway\]\s*:\s*gateway\s*\+\s*(\d+)`).FindSubmatch(stated[1])
 	if above == nil {
-		t.Fatal("images/e2e/e2e-localhost-bridge.mjs forwards no `[gateway]: gateway + …`")
+		t.Fatal("e2e/e2e-localhost-bridge.mjs forwards no `[gateway]: gateway + …`")
 	}
 	offset, err := strconv.Atoi(string(above[1]))
 	if err != nil {

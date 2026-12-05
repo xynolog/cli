@@ -62,6 +62,9 @@ var launcherCoverDir = flag.String("launcher-coverdir", "", "build the launcher 
 var (
 	launcherBin string
 	fakertBin   string
+	// imagesCheckout: xynolog/images at the commit upstream.lock.json locks,
+	// so a fake service can read what its own image declares it serves.
+	imagesCheckout string
 )
 
 // libraries: the launcher libraries' module, from this directory, and its
@@ -86,6 +89,10 @@ func TestMain(m *testing.M) {
 	defer os.RemoveAll(binDir)
 	launcherBin = filepath.Join(binDir, harness.Exe("xynolog"))
 	fakertBin = filepath.Join(binDir, harness.Exe("fakert"))
+	if imagesCheckout, err = harness.Images(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	// The launcher under test is built with the scenario tag, and only that
 	// build does three things a released one does not: it verifies images
 	// against Sigstore's test authority (internal/launcher/provenance/fake.go), told by
@@ -443,16 +450,6 @@ func (s *scenario) killServes(t errorReporter) {
 	}
 }
 
-// repoRoot: the monorepo root, from this package's own location. Tests run
-// with the package directory as cwd, which is cmd/xynolog.
-func repoRoot() string {
-	abs, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		panic(err)
-	}
-	return abs
-}
-
 // coverEnv: what a launcher under test is told so it writes its coverage, or
 // nothing when the suite does not measure it. A launcher built with coverage
 // and given no GOCOVERDIR warns of it on every run.
@@ -469,10 +466,10 @@ func (s *scenario) env() []string {
 		"HOME=" + s.home,
 		"FAKERT_LOG=" + s.log,
 		"FAKERT_DIR=" + s.fakertDir,
-		// The repo, so a fake service can read what its own image declares
+		// The images, so a fake service can read what its own image declares
 		// it serves. A PATH, not a belief: the fake reads the Dockerfile, it
 		// is not told the answer.
-		"FAKERT_REPO=" + repoRoot(),
+		"FAKERT_IMAGES=" + imagesCheckout,
 	}, coverEnv()...)
 	if runtime.GOOS == "windows" {
 		// Windows names the home, the application-data directory and the

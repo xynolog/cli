@@ -206,14 +206,22 @@ func TestNoRoleHasTwoContainerNames(t *testing.T) {
 	}
 }
 
+// operatorDoc: a page of the operator's guide, in xynolog/docs at the commit
+// the testdata/docs submodule pins.
+func operatorDoc(t *testing.T, path ...string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "testdata", "docs", "operator"}, path...)...))
+	if err != nil {
+		t.Fatalf("%v: the testdata/docs submodule holds xynolog/docs (git submodule update --init testdata/docs)", err)
+	}
+	return b
+}
+
 // The service catalog tells a reader the names `--service` takes and the
 // containers a stack runs. Each list is held to the descriptors here, so a
 // role or a container the table gains fails until the catalog names it.
 func TestTheServiceCatalogNamesWhatTheDescriptorsRun(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "xynolog-docs", "services", "OVERVIEW.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := operatorDoc(t, "services", "OVERVIEW.md")
 	_, section, ok := strings.Cut(string(b), "## The launcher's names\n")
 	if !ok {
 		t.Fatal("the service catalog has no section on the launcher's names")
@@ -261,10 +269,7 @@ func TestTheServiceCatalogNamesWhatTheDescriptorsRun(t *testing.T) {
 // is held to serviceGroups here, so a group or a member the launcher gains
 // fails until the guide names it.
 func TestTheOperatorGuideNamesEachGroup(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "xynolog-docs", "LOCAL-XYNOLOG.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := operatorDoc(t, "LOCAL-XYNOLOG.md")
 	_, section, ok := strings.Cut(string(b), "## What runs\n")
 	if !ok {
 		t.Fatal("the operator's guide has no section on what runs")

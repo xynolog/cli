@@ -43,7 +43,7 @@ func TestStoresAXynologImageWritesAreWritableByItsUser(t *testing.T) {
 		if _, ok := lookupDescriptor(spec.owner, driverXynolog); !ok {
 			continue // a third-party image; its entrypoint starts as root
 		}
-		user := declaredUser(t, serviceDockerfile(spec.owner))
+		user := declaredUser(t, serviceDockerfile(t, spec.owner))
 		if user == "" || user == "root" || user == "0" {
 			continue
 		}

@@ -56,9 +56,10 @@ build:
 	@printf 'Release binaries are under: %s/dist\n' "$(CURDIR)"
 
 ##@ Verify
-## test: The Go test suite, reading the Protocol the locked SDK's bundle records, checked out at .local/protocol
+## test: The Go test suite, reading the Protocol the locked SDK's bundle records, checked out at .local/protocol, and the images upstream.lock.json locks, checked out at .local/images
 test:
 	bash build-tools/checkout-protocol.sh "$$(bash build-tools/prepare-sdk-artifacts.sh go)" .local/protocol
+	bash scripts/checkout-images.sh .local/images
 	bash scripts/run-go-with-sdk.sh test ./...
 
 ## vet: go vet across every package

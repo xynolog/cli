@@ -113,6 +113,9 @@ jobs:
       - name: Check out the Protocol the SDK bundle records, which the tests read
         shell: bash
         run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" .local/protocol
+      - name: Check out the images upstream.lock.json locks, which the tests read
+        shell: bash
+        run: bash scripts/checkout-images.sh .local/images
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -136,6 +139,9 @@ jobs:
       - name: Check out the Protocol the SDK bundle records, which the tests read
         shell: bash
         run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" .local/protocol
+      - name: Check out the images upstream.lock.json locks, which the tests read
+        shell: bash
+        run: bash scripts/checkout-images.sh .local/images
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -177,6 +183,9 @@ jobs:
       - name: Check out the Protocol the SDK bundle records, which the tests read
         shell: bash
         run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" .local/protocol
+      - name: Check out the images upstream.lock.json locks, which the tests read
+        shell: bash
+        run: bash scripts/checkout-images.sh .local/images
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

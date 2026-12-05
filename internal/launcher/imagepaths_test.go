@@ -8,12 +8,15 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
-// serviceDockerfile: the image recipe of a service that ships as an image,
-// from this package's directory.
-func serviceDockerfile(service string) string {
-	return filepath.Join("..", "..", "images", service, "Dockerfile")
+// serviceDockerfile: the image recipe of a service that ships as an image, in
+// the checkout of xynolog/images the lock names.
+func serviceDockerfile(t *testing.T, service string) string {
+	t.Helper()
+	return harness.ImagesFile(t, service, "Dockerfile")
 }
 
 // The Archivist's image names the KB mount twice — as git's one trusted
@@ -21,7 +24,7 @@ func serviceDockerfile(service string) string {
 // names it in the mount and in the document's `root`. git refuses a tree it
 // was not told to trust, so a mismatch is an Archivist that cannot stage.
 func TestTheArchivistImageTrustsTheKBMount(t *testing.T) {
-	df, err := os.ReadFile(serviceDockerfile("archivist"))
+	df, err := os.ReadFile(serviceDockerfile(t, "archivist"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +81,7 @@ func TestConfigDocumentsAreWhereTheImagesLook(t *testing.T) {
 		{"weaver", weaverDocumentTarget},
 		{"librarian", librarianDocumentTarget},
 	} {
-		if named := commandConfigPath(t, serviceDockerfile(c.service)); named != c.mounts {
+		if named := commandConfigPath(t, serviceDockerfile(t, c.service)); named != c.mounts {
 			t.Errorf("the %s image passes --config %q, the launcher mounts onto %q", c.service, named, c.mounts)
 		}
 	}
@@ -131,13 +134,13 @@ func TestExactlyOneContainerMountsTheKB(t *testing.T) {
 // archivist — against the files, never by running anything. The launcher
 // half is TestStartOptsEveryServiceIntoSupervision.
 func TestArchivistRunsUnderTheSupervisor(t *testing.T) {
-	df, err := os.ReadFile(serviceDockerfile("archivist"))
+	df, err := os.ReadFile(serviceDockerfile(t, "archivist"))
 	if err != nil {
 		t.Fatalf("reading the archivist Dockerfile: %v", err)
 	}
 	for what, want := range map[string]string{
-		"the shared supervisor":              "images/shared/supervise.sh",
-		"the boot entrypoint that arms it":   "images/shared/boot.sh",
+		"the shared supervisor":              "shared/supervise.sh",
+		"the boot entrypoint that arms it":   "shared/boot.sh",
 		"the entry point, stated once (CMD)": "/usr/local/bin/xynolog-archivist",
 		"the supervisor's probe target":      "SUPERVISE_PROBE=http://localhost:24103/health",
 	} {
@@ -145,7 +148,7 @@ func TestArchivistRunsUnderTheSupervisor(t *testing.T) {
 			t.Errorf("the archivist Dockerfile is missing %s (expected to find %q) — a crashed or hung Archivist stays down, and its absence looks like a frontend hang", what, want)
 		}
 	}
-	sup, err := os.ReadFile(filepath.Join("..", "..", "images", "shared", "supervise.sh"))
+	sup, err := os.ReadFile(harness.ImagesFile(t, "shared", "supervise.sh"))
 	if err != nil {
 		t.Fatalf("reading supervise.sh: %v", err)
 	}
@@ -177,7 +180,7 @@ func TestArchivistRunsUnderTheSupervisor(t *testing.T) {
 func TestServiceHealthPortsAgreeAcrossAllHomes(t *testing.T) {
 	const svc = "archivist"
 	want := fmt.Sprint(xynologDescriptor(svc).ports[0].port)
-	df, err := os.ReadFile(serviceDockerfile(svc))
+	df, err := os.ReadFile(serviceDockerfile(t, svc))
 	if err != nil {
 		t.Fatalf("%s: reading Dockerfile: %v", svc, err)
 	}
