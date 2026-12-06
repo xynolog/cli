@@ -1,7 +1,7 @@
 package launcher
 
 // workerdoc.go — the worker's configuration document: WorkerConfig in protocol/specs/,
-// the Go type generated from it (packages/go/sdk). The launcher writes it for
+// the Go SDK's type generated from it. The launcher writes it for
 // the one shared worker from the knowledge bases on its list
 // (workerkbs.go), every address a literal (placement), keeps it with the
 // machine's containers' configs, and mounts it where the worker's image points
