@@ -11,13 +11,10 @@ package launcher
 // The view's schemas are Protocol's DiscoveryDocument and DiscoveredKB, written
 // in protocol/definitions/schemas/discovery/ and printed as
 // protocol/specs/src/discovery/DiscoveryDocument.json and DiscoveredKB.json.
-// That directory is a standalone contract: its schemas $ref only one another,
-// by rule, so binding them never drags in the API surface (see
-// protocol/definitions/schemas/discovery/README.md). The types are the Go
-// SDK's, generated from the same schemas (api.DiscoveryDocument,
-// api.DiscoveredKB), so schema drift is a compile error here, not a review
-// promise. version is the compatibility gate: consumers must ignore documents
-// they do not understand.
+// The types are the Go SDK's, generated from the same schemas
+// (api.DiscoveryDocument, api.DiscoveredKB), so schema drift is a compile
+// error here, not a review promise. version is the compatibility gate:
+// consumers must ignore documents they do not understand.
 
 import (
 	"encoding/json"
