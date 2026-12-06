@@ -473,9 +473,11 @@ xynolog stop
   stack mutation regenerates `<state>/discovery/kbs.json` — each managed KB's
   localhost endpoint, placement, did:web and site name; `managedBy:
   xynolog-launcher` so the Browser can split managed from manual entries.
-  Endpoints and identity only, never a secret. The schema authority is
-  `protocol/specs/src/discovery/DiscoveryDocument.json`; the launcher writes
-  it with the Go SDK's types, which the SDK generates from that file. The
+  Endpoints and identity only, never a secret. Its schema is Protocol's
+  `DiscoveryDocument`, written in `protocol/definitions/schemas/discovery/`
+  and printed as `protocol/specs/src/discovery/DiscoveryDocument.json`; the
+  launcher writes it with the Go SDK's types, which the SDK generates from
+  that schema. The
   Browser container mounts the directory read-only at `/discovery`, where the
   Browser image's server serves it; an empty stack set writes an empty list,
   because an absent file is ambiguous.
@@ -1004,10 +1006,13 @@ the instance's exit. `service.signal` (`xynolog signal`) sends the instance
 SIGTERM and then SIGKILL 15 seconds later, or SIGKILL at once. A stop of the
 knowledge base removes every instance a launcher left behind.
 
-- **The spec is `protocol/specs/src/control`.** `methods.json` names each
-  method and, by `$id`, the schemas of its params and result. The launcher
-  takes its types and the schemas it validates against from the Go SDK,
-  which is generated from that spec; the launcher generates nothing.
+- **The control API is Protocol's, written in
+  `protocol/definitions/tables/control/` and
+  `protocol/definitions/schemas/control/` and printed as
+  `protocol/specs/src/control`.** `methods.json` names each method and, by
+  `$id`, the schemas of its params and result. The launcher takes its types
+  and the schemas it validates against from the Go SDK, which is generated
+  from those schemas and tables; the launcher generates nothing.
 - **Every command-line option has a stated place in the API.** `cli.json`
   maps each option to a params field or a method, or says why it has none.
   `TestControlCLICensus` holds each command's parser to that table both ways.
