@@ -1598,7 +1598,7 @@ func containerState(runtimes []string, name string) (state, rt string) {
 //
 // The GATEWAY goes through the Go SDK. It is the only role in this table that
 // is a xynolog service with a generated client, and an application request to
-// the gateway is the thing packages/go/sdk exists to own, never a hand-written
+// the gateway is the thing the Go SDK exists to own, never a hand-written
 // path here — as the TypeScript side covers it (`healthCheck` on
 // `IGatewayOperations`).
 //

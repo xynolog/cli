@@ -703,8 +703,8 @@ session is the stored refresh token from one interactive sign-in.
 Files must live under the KB root (storage URIs are repo-relative; the
 content belongs in the repo) — and commit the `.xynolog/events/` files an
 upload creates: they ARE the documents. Both verbs speak to the gateway
-through `packages/go/sdk`, the Go client generated from the same OpenAPI
-authority as the TypeScript SDK's types.
+through the Go SDK (`github.com/xynolog/sdk/go`), whose types are generated
+from the gateway's OpenAPI document, as the TypeScript SDK's are.
 Both take `--repo <owner/name>` to target a codespace stack through its
 forward instead of the local one.
 
