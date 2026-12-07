@@ -525,7 +525,7 @@ xynolog stop
   command.
 - **The launcher derives its work from the KB's documents in
   `.xynolog/stack/`** — the files every service's configuration is written
-  from (see the [stack schemas](https://github.com/xynolog/protocol/tree/main/specs/src/stack)), each held to its
+  from (see the [stack schemas](https://github.com/xynolog/protocol/tree/main/definitions/schemas/stack)), each held to its
   schema in `protocol/specs/src/stack/` before anything launches. For each daemon a
   document describes (the graph, the vectors, the broker, the issuer's
   database) it states who runs it, one way or the other and never both
