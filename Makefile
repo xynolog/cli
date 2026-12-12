@@ -12,7 +12,7 @@ SDK_REPO ?= ../sdk
 ## SDK_ARTIFACTS=path: Use and verify this SDK artifact bundle instead
 SDK_ARTIFACTS ?=
 ## GO_IMAGE=image: The Go build container
-GO_IMAGE ?= golang:1.27.4
+GO_IMAGE ?= golang:1.27.5
 ## BUILD_TARGETS="os/arch ...": The platforms build compiles for
 BUILD_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 export SDK_REPO SDK_ARTIFACTS CONTAINER_RUNTIME GO_IMAGE
