@@ -75,7 +75,7 @@ func TestKBIdentityAgreesWithTheSharedTable(t *testing.T) {
 			got := identity{
 				Name:     ident.name(root),
 				Domain:   ident.domain(),
-				Did:      ident.didWeb(),
+				Did:      ident.didWeb().String(),
 				Resource: ident.resource(),
 			}
 			want := identity{Name: orAbsent(c.Name), Domain: orAbsent(c.Domain), Did: orAbsent(c.Did), Resource: orAbsent(c.Resource)}

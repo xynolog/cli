@@ -109,7 +109,7 @@ func TestControlOperationsRefuseUnderTheirCodes(t *testing.T) {
 		{"stop a codespace on a runtime", "stack.stop", `{"target":{"kind":"codespace","repo":"o/r"},"runtime":"docker"}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeInvalidRequest},
 		{"delete unconfirmed", "stack.stop", `{"delete":true}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeConfirmationRequired},
 		{"confirm no delete", "stack.stop", `{"deleteConfirmed":true}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeInvalidRequest},
-		{"sign in with no stack", "auth.login", `{}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeStackNotRunning},
+		{"sign in with no stack", "auth.login", `{}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeStackNotRecorded},
 		{"sign in to a root that is not one", "auth.login", `{"target":{"kind":"local","root":"no-such-root"}}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeRootNotFound},
 		{"sign out of a root that is not one", "auth.logout", `{"target":{"kind":"local","root":"no-such-root"}}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeRootNotFound},
 		{"useradd routes to the selected root", "identity.useradd", `{"target":{"kind":"local","root":"no-such-root"},"email":"person@example.org","generatePassword":true}`, api.ControlRpcCodeOperationFailed, api.ControlErrorCodeRootNotFound},
@@ -161,11 +161,11 @@ func TestControlRootsListOfABareMachine(t *testing.T) {
 // tells apart, as the answer's schema holds it.
 func TestControlRootsListStatesEachRootAsItsPlacementsMember(t *testing.T) {
 	onBareMachine(t)
-	if err := writeRoots(rootsRegistry{Roots: []rootEntry{{Path: "/kb/gone", Did: "did:web:example.org:gone"}}}); err != nil {
+	if err := writeRoots(rootsRegistry{Roots: []rootEntry{{Path: "/kb/gone", Did: kbDid("did:web:example.org:gone")}}}); err != nil {
 		t.Fatal(err)
 	}
 	saveStackSet(&StackSet{Stacks: map[string]*StackState{
-		"codespace:owner/kb": {KBDid: "did:web:example.org:kb", Codespace: &codespacePlacement{Name: "cs-1", Repo: "owner/kb"}, Services: map[string]ServiceState{}},
+		"codespace:owner/kb": {KBDid: kbDid("did:web:example.org:kb"), Codespace: &codespacePlacement{Name: "cs-1", Repo: "owner/kb"}, Services: map[string]ServiceState{}},
 	}})
 	answer, _ := answered(t, "roots.list", `{}`)
 	var list api.RootsListResult
@@ -184,8 +184,8 @@ func TestControlRootsListStatesEachRootAsItsPlacementsMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := codespace.(api.CodespaceRoot); !ok || got.Placement != api.CodespaceRootPlacementCodespace || got.Repo != "owner/kb" || got.Codespace != "cs-1" || !got.Running {
-		t.Errorf("the codespace is listed as %#v, want a running codespace root of owner/kb in cs-1", codespace)
+	if got, ok := codespace.(api.CodespaceRoot); !ok || got.Placement != api.CodespaceRootPlacementCodespace || got.Repo != "owner/kb" || got.Codespace != "cs-1" {
+		t.Errorf("the codespace is listed as %#v, want a codespace root of owner/kb in cs-1", codespace)
 	}
 }
 
@@ -273,9 +273,9 @@ func TestControlOperationThatPanicsFailsItsRequest(t *testing.T) {
 }
 
 func TestControlIdentityUseraddForTarget(t *testing.T) {
-	target := &StackState{KBRoot: "/kb", KBDid: "did:web:kb.example"}
+	target := &StackState{KBRoot: "/kb", KBDid: kbDid("did:web:kb.example")}
 	params := api.IdentityUseraddParams{Email: "person@example.org"}
-	run := func(_ *UI, got useraddOpts, password, root, did string) (useraddResult, int) {
+	run := func(_ *UI, got useraddOpts, password, root string, did api.KbDid) (useraddResult, int) {
 		if got.email != params.Email || password != "secret" || root != target.KBRoot || did != target.KBDid {
 			t.Fatalf("useradd arguments = %+v, %q, %q, %q", got, password, root, did)
 		}
@@ -309,12 +309,12 @@ func TestControlIdentityUseraddForTarget(t *testing.T) {
 	t.Run("codespace is refused", func(t *testing.T) {
 		remote := &StackState{Codespace: &codespacePlacement{Repo: "owner/kb"}}
 		_, failure := controlIdentityUseraddForTarget(controlTestUI(), params, remote, true, run)
-		if failure == nil || failure.code != api.ControlErrorCodeStackNotRunning {
+		if failure == nil || failure.code != api.ControlErrorCodeStackNotRecorded {
 			t.Fatalf("failure = %+v, want local-stack refusal", failure)
 		}
 	})
 	t.Run("useradd failure is returned", func(t *testing.T) {
-		_, failure := controlIdentityUseraddForTarget(controlTestUI(), params, target, true, func(*UI, useraddOpts, string, string, string) (useraddResult, int) {
+		_, failure := controlIdentityUseraddForTarget(controlTestUI(), params, target, true, func(*UI, useraddOpts, string, string, api.KbDid) (useraddResult, int) {
 			return useraddResult{}, 1
 		})
 		if failure == nil || failure.code != api.ControlErrorCodeFailed {
@@ -324,7 +324,7 @@ func TestControlIdentityUseraddForTarget(t *testing.T) {
 	t.Run("successful result includes the one-time generated password", func(t *testing.T) {
 		params.Password = nil
 		params.GeneratePassword = true
-		result, failure := controlIdentityUseraddForTarget(controlTestUI(), params, target, true, func(_ *UI, got useraddOpts, _, _, _ string) (useraddResult, int) {
+		result, failure := controlIdentityUseraddForTarget(controlTestUI(), params, target, true, func(_ *UI, got useraddOpts, _, _ string, _ api.KbDid) (useraddResult, int) {
 			if !got.generate {
 				t.Fatal("the generate-password flag was not mapped")
 			}
@@ -341,9 +341,9 @@ func TestControlIdentityUseraddForTarget(t *testing.T) {
 }
 
 func TestControlIdentityUsersListForTarget(t *testing.T) {
-	target := &StackState{KBRoot: "/kb", KBDid: "did:web:kb.example"}
+	target := &StackState{KBRoot: "/kb", KBDid: kbDid("did:web:kb.example")}
 	admin := realmAdmin{base: "http://issuer", realm: "xynolog", token: "admin", domain: "kb.example", subjectClaim: "sub"}
-	resolve := func(_ *UI, root, did string) (realmAdmin, bool) {
+	resolve := func(_ *UI, root string, did api.KbDid) (realmAdmin, bool) {
 		if root != target.KBRoot || did != target.KBDid {
 			t.Fatalf("resolve arguments = %q, %q", root, did)
 		}
@@ -365,9 +365,9 @@ func TestControlIdentityUsersListForTarget(t *testing.T) {
 		code    api.ControlErrorCode
 	}{
 		{name: "failed root lookup", target: target, ok: false, resolve: resolve, list: list, code: api.ControlErrorCodeFailed},
-		{name: "no local stack", ok: true, resolve: resolve, list: list, code: api.ControlErrorCodeStackNotRunning},
-		{name: "codespace target", target: &StackState{Codespace: &codespacePlacement{Repo: "owner/kb"}}, ok: true, resolve: resolve, list: list, code: api.ControlErrorCodeStackNotRunning},
-		{name: "cannot resolve realm admin", target: target, ok: true, resolve: func(*UI, string, string) (realmAdmin, bool) { return realmAdmin{}, false }, list: list, code: api.ControlErrorCodeFailed},
+		{name: "no local stack", ok: true, resolve: resolve, list: list, code: api.ControlErrorCodeStackNotRecorded},
+		{name: "codespace target", target: &StackState{Codespace: &codespacePlacement{Repo: "owner/kb"}}, ok: true, resolve: resolve, list: list, code: api.ControlErrorCodeStackNotRecorded},
+		{name: "cannot resolve realm admin", target: target, ok: true, resolve: func(*UI, string, api.KbDid) (realmAdmin, bool) { return realmAdmin{}, false }, list: list, code: api.ControlErrorCodeFailed},
 		{name: "realm request fails", target: target, ok: true, resolve: resolve, list: func(string, string, string) ([]realmUser, error) { return nil, fmt.Errorf("issuer unavailable") }, code: api.ControlErrorCodeFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

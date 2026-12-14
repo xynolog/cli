@@ -1,7 +1,7 @@
 # Xynolog
 
 A host-installed CLI that runs a local Xynolog stack by driving your container
-runtime (Apple `container`, Docker, or Podman) directly: the platform's seven
+runtime (Apple `container`, Podman or Docker) directly: the platform's seven
 services (gateway, dispatcher, archivist, librarian, worker, smelter, weaver)
 and the Browser, and beside them Keycloak, PostgreSQL, NATS, Neo4j, Qdrant,
 the telemetry containers and, when a model runs locally, Ollama. The operator's
@@ -54,7 +54,7 @@ gh attestation verify xynolog_26.11.0_darwin_arm64.tar.gz --repo xynolog/cli
 
 Windows archives hold `xynolog.exe`. The binary is static: no language
 runtime bleeds onto your host. Besides the launcher you need only `git` and
-one container runtime (`container`, `docker`, or `podman`) on PATH.
+one container runtime (`container`, `podman` or `docker`) on PATH.
 
 ## Use
 
@@ -436,7 +436,9 @@ xynolog stop
   shared one's, and any one's under `--service <name>` — shows the container
   STATE as the runtime sees it plus a host-side health probe and the address
   it asked, with the concrete product in the service cell (`identity-store
-  (PostgreSQL)`). **Who runs a role decides which verbs it has, and a role
+  (PostgreSQL)`). Status asks each runtime whether it runs once, first, and
+  inspects nothing under one that does not answer: a service that runtime
+  would run reads `unknown`, and status says why after the report. **Who runs a role decides which verbs it has, and a role
   need not run here.** `embedding` is a role like any other, and somebody
   else runs it in both shapes — an `ollama` embedding is served by the same
   Ollama the `inference` role provides, a `voyage` one is remote SaaS — so it
@@ -518,6 +520,10 @@ xynolog stop
   (`telemetry`) starts from anywhere.
 - `xynolog about` shows project information and links, the image registry,
   and which runtimes were detected on PATH.
+- `xynolog runtime start <runtime>` starts a container runtime that is not
+  running and waits, up to two minutes, until it answers: Apple container
+  (without installing a kernel), a Podman machine, or Docker Desktop. A
+  docker that is not Docker Desktop's is its vendor's to start.
 - Every invocation is logged (invoke + exit lines, with `--password` values
   redacted) to `launcher.log`, in the launcher's log directory
   ([where](#where-the-launcher-keeps-its-files)). `xynolog status --verbose`
@@ -655,14 +661,21 @@ xynolog stop
 - **`--runtime` is sticky machine-wide** (a top-level `runtime` field in
   `roots.json` — stacks are singleton-per-machine, so unlike `--config` the
   preference isn't per-KB): an explicit `--runtime` on a successful start is
-  recorded; later bare starts use it (`Container runtime: docker (recorded
-  from last start; override with --runtime)`). Selection is three-tiered — a
-  live stack's `stack.json` record always wins (rejoin what exists), then the
-  recorded preference, then auto-detect (`container` → `docker` → `podman`).
-  Ambiguous auto-detect names the alternatives (`auto-detected; also on
-  PATH: docker`); implicit picks record nothing; a preference naming a
-  runtime that's no longer on PATH warns and falls back to auto-detect —
-  only an explicit flag naming a missing runtime is an error.
+  recorded, as `xynolog settings runtime` records one; later bare starts use
+  it (`Container runtime: docker (recorded from last start; override with
+  --runtime)`). Selection is three-tiered — a live stack's `stack.json`
+  record always wins (rejoin what exists), then the recorded preference,
+  then auto-detect (`container` → `podman` → `docker`). Ambiguous
+  auto-detect names the alternatives (`auto-detected; also on PATH:
+  docker`); implicit picks record nothing; a preference naming a runtime
+  that's no longer on PATH warns and falls back to auto-detect — only an
+  explicit flag naming a missing runtime is an error.
+- **A start asks its runtime before any secret.** Once its documents hold,
+  and before it reads a secret, a start asks its runtime whether it runs, and
+  refuses, naming how to start it (`xynolog runtime start`), when it does
+  not; and it refuses an image tagged `:local` that is not on this machine,
+  naming the `make` target in xynolog/images that builds it, as nothing
+  pulls one. `xynolog run` and a `clean` that runs the issuer ask the same.
 - `start` records what it believes the stack IS — the runtime, and each
   service's container name, runtime-reported ID, and image — in `stack.json`
   in the launcher's state home ([where](#where-the-launcher-keeps-its-files)).

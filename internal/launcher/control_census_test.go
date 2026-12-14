@@ -660,3 +660,118 @@ func TestControlFaultKeywordsAreTheSchemas(t *testing.T) {
 		t.Errorf("the control schemas refuse by %v; the launcher's schemaFaults says faults of %v", refusing, launcher)
 	}
 }
+
+// TestEveryHandlerSendsWhatItsRowLists holds each handler to its method's
+// sends both ways. A notification other than progress is sent where its
+// handler calls notify with its name, so the names a handler's body notifies
+// are its row's. Progress is said through the request's UI, which says
+// nothing for a method whose row lists none (controlRequest.ui), so a row that
+// lists progress has a handler that takes its UI.
+func TestEveryHandlerSendsWhatItsRowLists(t *testing.T) {
+	const progress = "notifications/progress"
+	fset := gotoken.NewFileSet()
+	funcs := map[string]*ast.FuncDecl{}
+	handlerOf := map[string]string{}
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range sources {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					funcs[d.Name.Name] = d
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "controlHandlers" {
+						continue
+					}
+					for _, elt := range vs.Values[0].(*ast.CompositeLit).Elts {
+						kv := elt.(*ast.KeyValueExpr)
+						method, err := strconv.Unquote(kv.Key.(*ast.BasicLit).Value)
+						if err != nil {
+							t.Fatal(err)
+						}
+						handlerOf[method] = kv.Value.(*ast.Ident).Name
+					}
+				}
+			}
+		}
+	}
+	if len(handlerOf) != len(controlHandlers) {
+		t.Fatalf("read %d handlers from controlHandlers' literal; it holds %d", len(handlerOf), len(controlHandlers))
+	}
+	for _, m := range control.Methods {
+		fn := funcs[handlerOf[m.Name]]
+		if fn == nil {
+			t.Errorf("%s: no function %q handles it", m.Name, handlerOf[m.Name])
+			continue
+		}
+		var notified []string
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "notify" && len(call.Args) > 1 {
+				if lit, ok := call.Args[1].(*ast.BasicLit); ok {
+					name, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					notified = append(notified, name)
+				}
+			}
+			return true
+		})
+		listed := slices.DeleteFunc(slices.Clone(m.Sends), func(s string) bool { return s == progress })
+		sort.Strings(listed)
+		sort.Strings(notified)
+		if notified = slices.Compact(notified); !slices.Equal(notified, listed) {
+			t.Errorf("%s: %s notifies %v; its row lists %v besides progress", m.Name, fn.Name.Name, notified, listed)
+		}
+		takesUI := fn.Type.Params.List[len(fn.Type.Params.List)-1].Names[0].Name != "_"
+		if slices.Contains(m.Sends, progress) && !takesUI {
+			t.Errorf("%s: its row lists progress, and %s takes no UI to say it through", m.Name, fn.Name.Name)
+		}
+	}
+}
+
+// TestARequestSendsOnlyWhatItsRowLists: a request's UI says each line as
+// progress when its method's row lists progress, and nothing over the stream
+// when it lists none; a notification its row does not list is not sent, and
+// the diagnostic stream says so.
+func TestARequestSendsOnlyWhatItsRowLists(t *testing.T) {
+	var id api.RequestId
+	if err := json.Unmarshal([]byte("1"), &id); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range control.Methods {
+		s, protocol := codecServer(t)
+		req := &controlRequest{id: id, method: m, server: s}
+		req.ui().Log("a line")
+		sent := len(protocol.lines())
+		if want := slices.Contains(m.Sends, "notifications/progress"); (sent == 1) != want || sent > 1 {
+			t.Errorf("%s: its UI sent %d lines for one; its row lists progress: %v", m.Name, sent, want)
+		}
+	}
+	s, protocol := codecServer(t)
+	about := &controlRequest{id: id, method: control.LauncherAbout.MethodRow, server: s}
+	s.notify(about, "notifications/userAction", api.UserAction{RequestId: id, VerificationUri: "https://issuer.example/device", UserCode: "ABCD-EFGH", ExpiresInSeconds: 600})
+	if lines := protocol.lines(); len(lines) != 0 {
+		t.Errorf("launcher.about sent %v, which its row lists none of", lines)
+	}
+	if diag := s.diag.(*lockedBuffer).lines(); len(diag) != 1 || !strings.Contains(diag[0], "notifications/userAction") {
+		t.Errorf("the diagnostic stream says %q; want one line naming notifications/userAction", diag)
+	}
+}

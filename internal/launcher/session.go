@@ -384,7 +384,7 @@ func VerbSession(u *UI, verb, repo, root string, wantLocal bool, channels ...bus
 func StackBase(u *UI, target *StackState, verb string) (string, bool) {
 	switch {
 	case target == nil:
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "%s needs a running stack, and none is recorded.", verb)
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "%s needs a stack, and none is recorded.", verb)
 		fmt.Fprintln(os.Stderr, "  Start one first:  xynolog start")
 		return "", false
 	case target.Codespace != nil:

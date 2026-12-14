@@ -155,9 +155,11 @@ func Status(args []string) int {
 		if ss.refuseUnreadable(u) {
 			return 1
 		}
-		r := browserRow(ss)
+		answers := askRuntimesOnce()
+		r := browserRow(ss, answers)
 		printRowHeader()
 		printRow(u, r, nil)
+		answers.warnUnknown(u)
 		if r.healthy {
 			return 0
 		}
@@ -209,7 +211,8 @@ func Status(args []string) int {
 			return 1
 		}
 	}
-	views, ok := statusViews(u, reported, runtime)
+	answers := askRuntimesOnce()
+	views, ok := statusViews(u, reported, runtime, answers)
 	if !ok {
 		return 1
 	}
@@ -244,11 +247,12 @@ func Status(args []string) int {
 		printRootsPointer(u, localStacks(ss), cs)
 		for _, g := range serviceGroups {
 			if g.shared() {
-				healthy = printSharedGroup(u, g, views, ss, ceilings) && healthy
+				healthy = printSharedGroup(u, g, views, ss, answers, ceilings) && healthy
 			}
 		}
-		healthy = printMachineServed(u, views, ss) && healthy
+		healthy = printMachineServed(u, views, ss, answers) && healthy
 	}
+	answers.warnUnknown(u)
 	if service == "" && verbose {
 		printSessions(u, ss)
 		printLauncherPaths(u)
@@ -280,6 +284,7 @@ type BrowserProbe struct {
 	Endpoint string // origin: flag override → record; "" when neither names one
 	Running  bool   // the endpoint answers — the only test of "can a human open this"
 	State    string // container state; "" when no container carries either handle
+	Unknown  bool   // State is "" and a runtime that might hold the container did not answer
 }
 
 // BrowserTarget probes the Browser, for browserRow and for `browse
@@ -289,8 +294,8 @@ type BrowserProbe struct {
 //
 // override is `--browser-url`, taking precedence over the record. With
 // neither there is no endpoint to probe: the launcher started no Browser it
-// knows the port of.
-func BrowserTarget(ss *StackSet, override string) BrowserProbe {
+// knows the port of. answers: what each runtime said when the report began.
+func BrowserTarget(ss *StackSet, override string, answers *runtimeAnswers) BrowserProbe {
 	name := sharedContainer("browser")
 	b := ss.Shared[name]
 	var p BrowserProbe
@@ -310,14 +315,17 @@ func BrowserTarget(ss *StackSet, override string) BrowserProbe {
 	// Query only the runtime the record names — a record must narrow the
 	// sweep, same rule the stack table keeps. No record: all installed.
 	rts := installedRuntimes()
+	runsUnder := ""
 	if b != nil && b.Runtime != "" && onPath(b.Runtime) {
-		rts = []string{b.Runtime}
+		rts, runsUnder = []string{b.Runtime}, b.Runtime
+	} else if answers != nil {
+		runsUnder, _ = machineRuntime()
 	}
-	p.State, _ = containerState(rts, handle)
-	if p.State == "" && handle != name {
+	p.State, _, p.Unknown = answers.inspect(rts, handle, runsUnder)
+	if p.State == "" && !p.Unknown && handle != name {
 		// A stale recorded ID must not contradict a live endpoint ("absent"
 		// beside ✓): the stable name is the fallback truth.
-		p.State, _ = containerState(rts, name)
+		p.State, _, p.Unknown = answers.inspect(rts, name, runsUnder)
 	}
 	return p
 }
@@ -365,19 +373,19 @@ func reportedStacks(u *UI, ss *StackSet, root string) (stackSelection, bool) {
 }
 
 // statusViews: the view of each stack r reports, or, with none, of the one
-// discovered by name, each named, asked of runtime when one is given.
-// ok=false: status could not run, which was said.
-func statusViews(u *UI, r stackSelection, runtime string) ([]stackView, bool) {
+// discovered by name, each named, asked of runtime when one is given, none of
+// answers'. ok=false: status could not run, which was said.
+func statusViews(u *UI, r stackSelection, runtime string, answers *runtimeAnswers) ([]stackView, bool) {
 	views := []stackView{}
 	if len(r.stacks) == 0 {
-		v, code := newStackView(u, nil, r.key, runtime)
+		v, code := newStackView(u, nil, r.key, runtime, answers)
 		if code != 0 {
 			return nil, false
 		}
 		views = append(views, v)
 	}
 	for _, st := range r.stacks {
-		v, code := newStackView(u, st, rootKey(st.KBDid, st.KBRoot), runtime)
+		v, code := newStackView(u, st, rootKey(st.KBDid, st.KBRoot), runtime, answers)
 		if code != 0 {
 			return nil, false
 		}
@@ -391,39 +399,44 @@ func statusViews(u *UI, r stackSelection, runtime string) ([]stackView, bool) {
 // one discovered by name; key names its containers, "" for no knowledge base
 // (which leaves only the services every knowledge base shares to ask of).
 type stackView struct {
-	st       *StackState
-	key      string
-	runtimes []string
-	at       exposure // where its services are published
-	name     string   // what the report calls its knowledge base beside a shared service
+	st        *StackState
+	key       string
+	runtimes  []string
+	runsUnder string          // the runtime that would run its containers
+	answers   *runtimeAnswers // of the report it is read for
+	at        exposure        // where its services are published
+	name      string          // what the report calls its knowledge base beside a shared service
 }
 
 // newStackView: the view of st (nil for none recorded) keyed key, asked of
 // --runtime's runtime when one is given, else the one its record names, else
-// every installed one. A nonzero code: status could not run.
-func newStackView(u *UI, st *StackState, key, runtime string) (stackView, int) {
+// every installed one, which would run it under the machine's
+// (machineRuntime). A nonzero code: status could not run.
+func newStackView(u *UI, st *StackState, key, runtime string, answers *runtimeAnswers) (stackView, int) {
 	var runtimes []string
+	runsUnder := ""
 	switch {
 	case runtime != "":
 		if !onPath(runtime) {
 			u.RefusePlain(api.ControlErrorCodeRuntimeUnavailable, "--runtime %s requested, but '%s' is not on PATH.", runtime, runtime)
 			return stackView{}, 1
 		}
-		runtimes = []string{runtime}
+		runtimes, runsUnder = []string{runtime}, runtime
 		if st != nil && runtime != st.Runtime {
 			st = nil // the record describes a different runtime's stack
 		}
 	case st != nil && st.Runtime != "" && onPath(st.Runtime):
-		runtimes = []string{st.Runtime}
+		runtimes, runsUnder = []string{st.Runtime}, st.Runtime
 	default:
 		st = nil
 		runtimes = installedRuntimes()
+		runsUnder, _ = machineRuntime()
 	}
 	if len(runtimes) == 0 {
-		u.Refuse(api.ControlErrorCodeRuntimeUnavailable, "No container runtime found. Install Apple Container, Docker, or Podman.")
+		refuseNoRuntime(u)
 		return stackView{}, 1
 	}
-	v := stackView{st: st, key: key, runtimes: runtimes}
+	v := stackView{st: st, key: key, runtimes: runtimes, runsUnder: runsUnder, answers: answers}
 	if st != nil {
 		v.at = st.exposure()
 	}
@@ -434,10 +447,11 @@ func newStackView(u *UI, st *StackState, key, runtime string) (stackView, int) {
 // or by its full DID where two would share one.
 func nameViews(views []stackView) {
 	short := func(v stackView) string {
-		if v.st == nil || v.st.KBDid == "" {
+		if v.st == nil || v.st.KBDid.IsZero() {
 			return v.key
 		}
-		return v.st.KBDid[strings.LastIndexByte(v.st.KBDid, ':')+1:]
+		did := v.st.KBDid.String()
+		return did[strings.LastIndexByte(did, ':')+1:]
 	}
 	seen := map[string]int{}
 	for _, v := range views {
@@ -445,8 +459,8 @@ func nameViews(views []stackView) {
 	}
 	for i, v := range views {
 		v.name = short(v)
-		if seen[v.name] > 1 && v.st != nil && v.st.KBDid != "" {
-			v.name = v.st.KBDid
+		if seen[v.name] > 1 && v.st != nil && !v.st.KBDid.IsZero() {
+			v.name = v.st.KBDid.String()
 		}
 		views[i] = v
 	}
@@ -457,12 +471,13 @@ type statusRow struct {
 	role         string
 	product      string // the product its driver names; "" when no driver is named
 	rt           string // where it runs: a runtime, external, host, or —
-	word         string // running, exited, reachable, unreachable or absent
+	word         string // running, exited, reachable, unreachable, absent or unknown
 	probe        string // the endpoint asked; "" when none is
 	hint         string // what is said in the probe's place when none is asked
 	detail       string // a dimmed note after the probe
 	healthy      bool
 	unconfigured bool          // the stack's documents ask for no such service
+	unknown      bool          // the runtime that would run it did not answer, so nothing of it was inspected
 	rec          *ServiceState // the stack's record of it; nil for one discovered by name
 }
 
@@ -549,7 +564,7 @@ func readRow(v stackView, role string, shared map[string]*ServiceState) statusRo
 		// absent: stopped alone.
 		if m := shared[rec.Container]; m != nil {
 			h := sharedHandles(m.Runtime, rec.Container, m)[0]
-			state, r.rt = containerState([]string{m.Runtime}, h)
+			state, r.rt, r.unknown = v.answers.inspect([]string{m.Runtime}, h, m.Runtime)
 		}
 	case handle == "":
 		// A container-less role (embedding, provided elsewhere) has
@@ -559,7 +574,7 @@ func readRow(v stackView, role string, shared map[string]*ServiceState) statusRo
 		// role running.
 		r.rt = "external"
 	default:
-		state, r.rt = containerState(v.runtimes, handle)
+		state, r.rt, r.unknown = v.answers.inspect(v.runtimes, handle, v.runsUnder)
 	}
 	r.healthy = endpoint != "" && roleHealthy(role, endpoint)
 	if role == "inference" && rec == nil && state == "" && r.healthy {
@@ -572,6 +587,8 @@ func readRow(v stackView, role string, shared map[string]*ServiceState) statusRo
 	r.word = state
 	if r.word == "" {
 		switch {
+		case r.unknown:
+			r.word = "unknown"
 		case r.rt == "external" || r.rt == "host":
 			r.word = "unreachable"
 			if r.healthy {
@@ -595,7 +612,7 @@ func readRow(v stackView, role string, shared map[string]*ServiceState) statusRo
 // the knowledge bases of views that sign in at it, each in its realm, which
 // its issuer line reads. Asked where the start that ran it waits for it: the
 // server, whatever realms it holds.
-func issuerServerRow(ss *StackSet, views []stackView) (statusRow, []string) {
+func issuerServerRow(ss *StackSet, answers *runtimeAnswers, views []stackView) (statusRow, []string) {
 	name := sharedContainer("identity")
 	rec := ss.Shared[name]
 	var serves []string
@@ -611,12 +628,15 @@ func issuerServerRow(ss *StackSet, views []stackView) (statusRow, []string) {
 	}
 	// The issuer the launcher runs is Keycloak, as its document's type is.
 	r.product = driverDisplay("identity", "keycloak")
-	state, rt := containerState([]string{rec.Runtime}, sharedHandles(rec.Runtime, name, rec)[0])
+	state, rt, unanswered := answers.inspect([]string{rec.Runtime}, sharedHandles(rec.Runtime, name, rec)[0], rec.Runtime)
 	if rt != "" {
 		r.rt = rt
 	}
-	r.word, r.probe = state, rec.Endpoint
-	if r.word == "" {
+	r.word, r.probe, r.unknown = state, rec.Endpoint, unanswered
+	switch {
+	case r.unknown:
+		r.word = "unknown"
+	case r.word == "":
 		r.word = "absent"
 	}
 	r.healthy = roleHealthy("identity", rec.Endpoint)
@@ -627,7 +647,7 @@ func issuerServerRow(ss *StackSet, views []stackView) (statusRow, []string) {
 // machineServedRoles, read from its own record, and the knowledge bases of
 // views whose records name it as serving them. Asked where the start that ran
 // it waits for it.
-func machineServedRow(ss *StackSet, views []stackView, role string) (statusRow, []string) {
+func machineServedRow(ss *StackSet, answers *runtimeAnswers, views []stackView, role string) (statusRow, []string) {
 	name := sharedContainer(role)
 	rec := ss.Shared[name]
 	var serves []string
@@ -641,12 +661,15 @@ func machineServedRow(ss *StackSet, views []stackView, role string) (statusRow, 
 		r.word, r.hint = "absent", "a start of a knowledge base that names it shared runs it"
 		return r, serves
 	}
-	state, rt := containerState([]string{rec.Runtime}, sharedHandles(rec.Runtime, name, rec)[0])
+	state, rt, unanswered := answers.inspect([]string{rec.Runtime}, sharedHandles(rec.Runtime, name, rec)[0], rec.Runtime)
 	if rt != "" {
 		r.rt = rt
 	}
-	r.word, r.probe = state, rec.Endpoint
-	if r.word == "" {
+	r.word, r.probe, r.unknown = state, rec.Endpoint, unanswered
+	switch {
+	case r.unknown:
+		r.word = "unknown"
+	case r.word == "":
 		r.word = "absent"
 	}
 	r.healthy = roleHealthy(role, rec.Endpoint)
@@ -658,10 +681,10 @@ func machineServedRow(ss *StackSet, views []stackView, role string) (statusRow, 
 // it or its record says it runs: its row once, naming the knowledge bases it
 // serves when the report covers more than one. Returns whether each is
 // healthy that a knowledge base the report covers names.
-func printMachineServed(u *UI, views []stackView, ss *StackSet) bool {
+func printMachineServed(u *UI, views []stackView, ss *StackSet, answers *runtimeAnswers) bool {
 	healthy := true
 	for _, role := range machineServedRoles {
-		r, serves := machineServedRow(ss, views, role)
+		r, serves := machineServedRow(ss, answers, views, role)
 		if len(serves) == 0 && r.rec == nil {
 			continue
 		}
@@ -681,14 +704,17 @@ func printMachineServed(u *UI, views []stackView, ss *StackSet) bool {
 // browserRow: the Browser's row. It belongs to no stack, so it reads its own
 // record; the image tag shows browser-vs-stack skew, since a kept Browser
 // can outlive several stacks.
-func browserRow(ss *StackSet) statusRow {
+func browserRow(ss *StackSet, answers *runtimeAnswers) statusRow {
 	b := ss.Shared[sharedContainer("browser")]
-	p := BrowserTarget(ss, "")
-	r := statusRow{role: "browser", rt: "—", word: p.State, probe: p.Endpoint, healthy: p.Running}
+	p := BrowserTarget(ss, "", answers)
+	r := statusRow{role: "browser", rt: "—", word: p.State, probe: p.Endpoint, healthy: p.Running, unknown: p.Unknown}
 	if b != nil && b.Runtime != "" {
 		r.rt = b.Runtime
 	}
-	if !p.Running && p.State == "" {
+	if p.Unknown {
+		r.word = "unknown"
+	}
+	if !p.Running && r.word == "" {
 		r.word, r.probe, r.hint = "absent", "", "any xynolog start brings it up (or: xynolog start --service browser)"
 		return r
 	}
@@ -798,8 +824,8 @@ func collectorReadout(at exposure) *lazyBody {
 // base the record names: without one there is no telling whose numbers they
 // are.
 func printInFlightOf(u *UI, v stackView, r statusRow, readout *lazyBody) {
-	if r.healthy && (r.role == "dispatcher" || r.role == "gateway") && v.st != nil && v.st.KBDid != "" {
-		printInFlight(u, r.role, readout.get(), v.st.KBDid)
+	if r.healthy && (r.role == "dispatcher" || r.role == "gateway") && v.st != nil && !v.st.KBDid.IsZero() {
+		printInFlight(u, r.role, readout.get(), v.st.KBDid.String())
 	}
 }
 
@@ -814,12 +840,12 @@ func printKnowledgeBase(u *UI, v stackView, shared map[string]*ServiceState, rea
 		ident, err := readKBIdentity(st.KBRoot)
 		switch {
 		case err != nil:
-			fmt.Printf("  %s\n", u.Bold(st.KBDid))
+			fmt.Printf("  %s\n", u.Bold(st.KBDid.String()))
 			fmt.Printf("    %s\n", u.Wrap(AnsiYellow, "⚠ "+err.Error()))
 		case ident != nil && ident.SiteName != "":
-			fmt.Printf("  %s   %s\n", u.Bold(ident.SiteName), u.Dim(ident.didWeb()))
+			fmt.Printf("  %s   %s\n", u.Bold(ident.SiteName), u.Dim(ident.didWeb().String()))
 		default:
-			fmt.Printf("  %s\n", u.Bold(st.KBDid))
+			fmt.Printf("  %s\n", u.Bold(st.KBDid.String()))
 		}
 		field("clone", st.KBRoot)
 		runs := st.Runtime
@@ -900,18 +926,18 @@ type sharedRow struct {
 // covers more than one, with the models each uses beneath it. Returns
 // whether every counted one is healthy. The Browser is reported and never
 // counted: a stack is healthy whether or not anyone is viewing it.
-func printSharedGroup(u *UI, g serviceGroup, views []stackView, ss *StackSet, ceilings func(stackView) modelCeilings) bool {
+func printSharedGroup(u *UI, g serviceGroup, views []stackView, ss *StackSet, answers *runtimeAnswers, ceilings func(stackView) modelCeilings) bool {
 	u.Section(strings.ToUpper(strings.ReplaceAll(string(g.name), "-", " ")))
 	printRowHeader()
 	healthy := true
 	for _, role := range g.roles {
 		if role == "browser" {
-			printRow(u, browserRow(ss), nil)
+			printRow(u, browserRow(ss, answers), nil)
 			continue
 		}
 		if role == "identity" {
 			// Counted when a knowledge base the report covers signs in at it.
-			r, serves := issuerServerRow(ss, views)
+			r, serves := issuerServerRow(ss, answers, views)
 			if len(serves) > 0 {
 				healthy = healthy && r.healthy
 			}
@@ -1150,9 +1176,9 @@ func printRootsPointer(u *UI, locals, cs []*StackState) {
 	// is a local fact: a codespace whose forward is alive AND answering
 	// (forwardAlive) — a record whose tunnel is gone is history, not
 	// activity, and no gh round-trip is spent deciding.
-	cwdRunning := false
+	cwdRecorded := false
 	for _, st := range locals {
-		cwdRunning = cwdRunning || st.KBRoot == cwd
+		cwdRecorded = cwdRecorded || st.KBRoot == cwd
 	}
 	for _, c := range cs {
 		if !forwardAlive(c.Codespace.ForwardPID, c.Codespace.ForwardPort) {
@@ -1161,8 +1187,8 @@ func printRootsPointer(u *UI, locals, cs []*StackState) {
 		fmt.Printf("  active: https://github.com/%s %s\n", c.Codespace.Repo,
 			u.Dim(fmt.Sprintf("(codespace %s → http://localhost:%d)", c.Codespace.Name, c.Codespace.ForwardPort)))
 	}
-	if cwdErr == nil && len(locals) > 0 && !cwdRunning {
-		fmt.Printf("  %s\n", u.Wrap(AnsiYellow, "cwd KB: "+cwd+" — no running stack's root"))
+	if cwdErr == nil && len(locals) > 0 && !cwdRecorded {
+		fmt.Printf("  %s\n", u.Wrap(AnsiYellow, "cwd KB: "+cwd+" — not the root of a recorded stack"))
 	}
 }
 
@@ -1172,19 +1198,21 @@ type knownRoot struct {
 	// current: how this command's directory selects it — "cwd" standing in
 	// it, "xynolog-root" by XYNOLOG_ROOT — or "" when it does not.
 	current api.LocalRootCurrent
-	running bool
+	// recorded: a stack of it is recorded here, whether or not it runs.
+	recorded bool
 	// entry: its registry row; nil when it is not registered.
 	entry *rootEntry
 	// missing: its directory is gone.
 	missing bool
 	// The registry's identity and config for it, the identity refreshed by
 	// a live read where the clone has one.
-	did, siteName, config string
-	identityErr           error
+	did              api.KbDid
+	siteName, config string
+	identityErr      error
 }
 
 // knownRoots: each local root this machine knows — the one this command's
-// directory selects, each running stack's, each registered one — in that
+// directory selects, each recorded stack's, each registered one — in that
 // order, each once; and the warning an invalid XYNOLOG_ROOT, or a clone whose
 // project file is refused, gives without failing the listing.
 func knownRoots(locals []*StackState) (roots []*knownRoot, warning error) {
@@ -1207,7 +1235,7 @@ func knownRoots(locals []*StackState) (roots []*knownRoot, warning error) {
 		warning = err
 	}
 	for _, st := range locals {
-		at(st.KBRoot).running = true
+		at(st.KBRoot).recorded = true
 	}
 	reg := loadRoots()
 	for i := range reg.Roots {
@@ -1243,8 +1271,8 @@ func (r *knownRoot) labels() []string {
 	case "xynolog-root":
 		out = append(out, "XYNOLOG_ROOT")
 	}
-	if r.running {
-		out = append(out, "running stack")
+	if r.recorded {
+		out = append(out, "stack recorded")
 	}
 	switch {
 	case r.entry != nil && r.missing:
@@ -1278,10 +1306,10 @@ func printRoots(u *UI, locals []*StackState) int {
 			fmt.Printf("%s%s\n", indent, u.Wrap(AnsiYellow, "⚠ "+r.identityErr.Error()))
 		}
 		switch {
-		case r.did != "" && r.siteName != "":
-			fmt.Printf("%s%s %s\n", indent, u.Dim(r.did), u.Dim("— "+r.siteName))
-		case r.did != "":
-			fmt.Printf("%s%s\n", indent, u.Dim(r.did))
+		case !r.did.IsZero() && r.siteName != "":
+			fmt.Printf("%s%s %s\n", indent, u.Dim(r.did.String()), u.Dim("— "+r.siteName))
+		case !r.did.IsZero():
+			fmt.Printf("%s%s\n", indent, u.Dim(r.did.String()))
 		}
 		if r.config != "" {
 			fmt.Printf("%s%s\n", indent, u.Dim("config: "+r.config+" (default)"))
@@ -1484,8 +1512,8 @@ func printKBPaths(u *UI, row func(label, path, note string), more func(string), 
 	root, key := kb.dir, kb.key()
 	dir := filepath.Join(rootsDir, key)
 	row("KB root", root, "")
-	if did := kb.ident.didWeb(); did != "" {
-		more(did)
+	if did := kb.ident.didWeb(); !did.IsZero() {
+		more(did.String())
 	}
 	row("its stores", dir, "")
 	// Stores are keyed by the knowledge base's identity, so another clone of

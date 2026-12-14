@@ -1,5 +1,15 @@
 # xynolog start --dry-run — the exact runtime commands a real run would
 # execute, in order. Values known only at runtime appear as <placeholders>.
+# preflight, before any secret is read: refused unless container answers within 10s, and each image built on this machine is here
+container system status
+container image inspect ghcr.io/xynolog/xynolog-gateway:local
+container image inspect ghcr.io/xynolog/xynolog-archivist:local
+container image inspect ghcr.io/xynolog/xynolog-librarian:local
+container image inspect ghcr.io/xynolog/xynolog-dispatcher:local
+container image inspect ghcr.io/xynolog/xynolog-smelter:local
+container image inspect ghcr.io/xynolog/xynolog-weaver:local
+container image inspect ghcr.io/xynolog/xynolog-worker:local
+container image inspect ghcr.io/xynolog/xynolog-browser:local
 # probe: container run --rm busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e sh -c "ip route | awk '/default/{print $3}'" → <host-addr>
 # unverified: ghcr.io/xynolog/xynolog-gateway:local, ghcr.io/xynolog/xynolog-archivist:local, ghcr.io/xynolog/xynolog-librarian:local, ghcr.io/xynolog/xynolog-dispatcher:local, ghcr.io/xynolog/xynolog-smelter:local, ghcr.io/xynolog/xynolog-weaver:local, ghcr.io/xynolog/xynolog-worker:local — built on this machine (:local) and never pulled; for development only
 # snapshot container logs into <state-root>/logs/<timestamp>/ before removal

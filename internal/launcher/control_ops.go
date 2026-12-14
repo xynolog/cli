@@ -22,6 +22,8 @@ type controlHandler func(req *controlRequest, u *UI) (any, *controlFailure)
 // (TestEveryControlMethodHasAHandler).
 var controlHandlers = map[string]controlHandler{
 	"launcher.about":      controlAbout,
+	"runtimes.status":     controlRuntimesStatus,
+	"runtime.start":       controlRuntimeStart,
 	"roots.list":          controlRootsList,
 	"roots.init":          controlRootsInit,
 	"roots.forget":        controlRootsForget,
@@ -103,7 +105,6 @@ func controlAbout(req *controlRequest, u *UI) (any, *controlFailure) {
 		Development:   BuildVersion == developmentVersion,
 		ApiVersions:   []string{string(api.ApiVersionControlXynologOrgV1alpha1)},
 		ImageRegistry: imageRegistry,
-		Runtimes:      []api.RuntimeState{},
 	}
 	if !about.Development {
 		about.Version = stated(BuildVersion)
@@ -114,10 +115,36 @@ func controlAbout(req *controlRequest, u *UI) (any, *controlFailure) {
 	if BuildDate != unstampedDate {
 		about.Built = stated(BuildDate)
 	}
-	for _, rt := range runtimeOrder {
-		about.Runtimes = append(about.Runtimes, api.RuntimeState{Name: api.Runtime(rt), Found: onPath(rt)})
-	}
 	return about, nil
+}
+
+// controlRuntimesStatus answers each runtime, asked at once (askRuntimes),
+// and the machine's choice. It says nothing as it asks: its method sends no
+// progress.
+func controlRuntimesStatus(req *controlRequest, _ *UI) (any, *controlFailure) {
+	var p api.RuntimesStatusParams
+	if f := req.decode(&p); f != nil {
+		return nil, f
+	}
+	out := api.RuntimesStatusResult{Runtimes: askRuntimes()}
+	if choice := loadRoots().Runtime; choice != "" {
+		out.Preference = stated(api.Runtime(choice))
+	}
+	if rt, _ := machineRuntime(); rt != "" {
+		out.Chosen = stated(api.Runtime(rt))
+	}
+	return out, nil
+}
+
+func controlRuntimeStart(req *controlRequest, u *UI) (any, *controlFailure) {
+	var p api.RuntimeStartParams
+	if f := req.decode(&p); f != nil {
+		return nil, f
+	}
+	if !startContainerRuntime(u, string(p.Runtime)) {
+		return nil, failed(u, api.ControlErrorCodeFailed)
+	}
+	return api.RuntimeStartResult{Runtime: p.Runtime}, nil
 }
 
 func controlRootsList(req *controlRequest, u *UI) (any, *controlFailure) {
@@ -152,7 +179,7 @@ func controlRootsList(req *controlRequest, u *UI) (any, *controlFailure) {
 // control: r as roots.list states it.
 func (r *knownRoot) control() api.LocalRoot {
 	root := api.LocalRoot{Path: r.path, Present: !r.missing,
-		Current: stated(r.current), Registered: r.entry != nil, Running: r.running,
+		Current: stated(r.current), Registered: r.entry != nil, Recorded: r.recorded,
 		Did: stated(r.did), SiteName: stated(r.siteName), Config: stated(r.config)}
 	if r.identityErr != nil {
 		root.IdentityError = stated(r.identityErr.Error())
@@ -169,7 +196,7 @@ func (r *knownRoot) control() api.LocalRoot {
 // control: c as roots.list states it.
 func (c knownCodespace) control() api.CodespaceRoot {
 	cs := c.stack.Codespace
-	root := api.CodespaceRoot{Running: true,
+	root := api.CodespaceRoot{
 		Repo: cs.Repo, Codespace: cs.Name, Did: stated(c.stack.KBDid), CodespaceState: stated(c.state)}
 	if cs.ForwardPort != 0 {
 		port, forwarded, reachable := cs.ForwardPort, c.forwarded, c.reachable
@@ -202,12 +229,13 @@ func controlStatusSnapshot(req *controlRequest, u *UI) (any, *controlFailure) {
 	if ss.refuseUnreadable(u) {
 		return nil, failed(u, api.ControlErrorCodeUnreadableState)
 	}
+	answers := askRuntimesOnce()
 	if p.Target != nil && p.Target.Kind == "codespace" {
 		st, ok := repoCodespaceStack(u, ss, *p.Target.Repo)
 		if !ok {
 			return nil, failed(u, api.ControlErrorCodeFailed)
 		}
-		return statusSnapshot(ss, nil, kbRoot{}, []*StackState{st}), nil
+		return statusSnapshot(ss, answers, nil, kbRoot{}, []*StackState{st}), nil
 	}
 	root := ""
 	if p.Target != nil {
@@ -217,7 +245,7 @@ func controlStatusSnapshot(req *controlRequest, u *UI) (any, *controlFailure) {
 	if !ok {
 		return nil, failed(u, api.ControlErrorCodeFailed)
 	}
-	views, ok := statusViews(u, chosen, string(given(p.Runtime)))
+	views, ok := statusViews(u, chosen, string(given(p.Runtime)), answers)
 	if !ok {
 		return nil, failed(u, api.ControlErrorCodeRuntimeUnavailable)
 	}
@@ -225,7 +253,7 @@ func controlStatusSnapshot(req *controlRequest, u *UI) (any, *controlFailure) {
 	if chosen.every && p.Target == nil {
 		codespaces = codespaceStacks(ss)
 	}
-	return statusSnapshot(ss, views, chosen.cwd, codespaces), nil
+	return statusSnapshot(ss, answers, views, chosen.cwd, codespaces), nil
 }
 
 // refuseCodespaceRuntime refuses a runtime named for a codespace target: a
@@ -365,9 +393,9 @@ func controlStackStart(req *controlRequest, u *UI) (any, *controlFailure) {
 // startedStatus: what status reads after a start of opts: the knowledge base
 // it started, when it started one, and the shared services.
 func startedStatus(u *UI, opts startOptions, target *api.Target) api.StackStartResult {
-	ss := LoadStackSet()
+	ss, answers := LoadStackSet(), askRuntimesOnce()
 	if opts.platform == platformCodespace {
-		out := api.StackStartResult{Shared: listed(sharedStatuses(nil, ss))}
+		out := api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, answers))}
 		if st := codespaceStack(ss, opts.repo); st != nil {
 			kb := codespaceStatus(st, true, publishedKBs(ss), LoadTokens())
 			out.KnowledgeBase = &kb
@@ -379,15 +407,15 @@ func startedStatus(u *UI, opts startOptions, target *api.Target) api.StackStartR
 		started = startedRoot(target)
 	}
 	if started.dir == "" {
-		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss))}
+		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, answers))}
 	}
-	v, code := newStackView(u, localStack(ss, started.key()), started.key(), opts.runtime)
+	v, code := newStackView(u, localStack(ss, started.key()), started.key(), opts.runtime, answers)
 	if code != 0 {
-		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss))}
+		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, answers))}
 	}
 	views := []stackView{v}
 	nameViews(views)
-	snapshot := statusSnapshot(ss, views, started, nil)
+	snapshot := statusSnapshot(ss, answers, views, started, nil)
 	out := api.StackStartResult{Shared: listed(snapshot.Shared)}
 	if len(snapshot.KnowledgeBases) == 1 {
 		out.KnowledgeBase = &snapshot.KnowledgeBases[0]
@@ -434,17 +462,17 @@ func controlStackStop(req *controlRequest, u *UI) (any, *controlFailure) {
 	if asked(p.DryRun) {
 		return api.StackStopResult{DryRun: true}, nil
 	}
-	ss := LoadStackSet()
+	ss, answers := LoadStackSet(), askRuntimesOnce()
 	var views []stackView
 	for _, st := range localStacks(ss) {
-		v, code := newStackView(u, st, rootKey(st.KBDid, st.KBRoot), "")
+		v, code := newStackView(u, st, rootKey(st.KBDid, st.KBRoot), "", answers)
 		if code != 0 {
 			return nil, failed(u, api.ControlErrorCodeRuntimeUnavailable)
 		}
 		views = append(views, v)
 	}
 	nameViews(views)
-	snapshot := statusSnapshot(ss, views, kbRoot{}, codespaceStacks(ss))
+	snapshot := statusSnapshot(ss, answers, views, kbRoot{}, codespaceStacks(ss))
 	return api.StackStopResult{KnowledgeBases: listed(snapshot.KnowledgeBases), Shared: listed(snapshot.Shared)}, nil
 }
 
@@ -519,7 +547,7 @@ func controlIdentityUseradd(req *controlRequest, u *UI) (any, *controlFailure) {
 	return controlIdentityUseraddForTarget(u, p, target, ok, useraddLocal)
 }
 
-type controlUseraddRunner func(*UI, useraddOpts, string, string, string) (useraddResult, int)
+type controlUseraddRunner func(*UI, useraddOpts, string, string, api.KbDid) (useraddResult, int)
 
 func controlIdentityUseraddForTarget(u *UI, p api.IdentityUseraddParams, target *StackState, ok bool, run controlUseraddRunner) (any, *controlFailure) {
 	o := useraddOpts{email: p.Email, generate: p.GeneratePassword}
@@ -541,8 +569,8 @@ func controlIdentityUseraddForTarget(u *UI, p api.IdentityUseraddParams, target 
 		return nil, failed(u, api.ControlErrorCodeFailed)
 	}
 	if target == nil || target.KBRoot == "" || target.Codespace != nil {
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "No local stack for the selected knowledge base is running, so there is no realm to administer.")
-		return nil, failed(u, api.ControlErrorCodeStackNotRunning)
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "No local stack for the selected knowledge base is recorded, so there is no realm to administer.")
+		return nil, failed(u, api.ControlErrorCodeStackNotRecorded)
 	}
 	result, code := run(u, o, password, target.KBRoot, target.KBDid)
 	if code != 0 {
@@ -563,7 +591,7 @@ func controlIdentityUsersList(req *controlRequest, u *UI) (any, *controlFailure)
 	return controlIdentityUsersListForTarget(u, target, ok, resolveRealmAdmin, listRealmUsers)
 }
 
-type controlRealmAdminResolver func(*UI, string, string) (realmAdmin, bool)
+type controlRealmAdminResolver func(*UI, string, api.KbDid) (realmAdmin, bool)
 type controlRealmUserLister func(string, string, string) ([]realmUser, error)
 
 func controlIdentityUsersListForTarget(u *UI, target *StackState, ok bool, resolve controlRealmAdminResolver, list controlRealmUserLister) (any, *controlFailure) {
@@ -571,8 +599,8 @@ func controlIdentityUsersListForTarget(u *UI, target *StackState, ok bool, resol
 		return nil, failed(u, api.ControlErrorCodeFailed)
 	}
 	if target == nil || target.KBRoot == "" || target.Codespace != nil {
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "No local stack for the selected knowledge base is recorded, so there is no realm to list.")
-		return nil, failed(u, api.ControlErrorCodeStackNotRunning)
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "No local stack for the selected knowledge base is recorded, so there is no realm to list.")
+		return nil, failed(u, api.ControlErrorCodeStackNotRecorded)
 	}
 	admin, ok := resolve(u, target.KBRoot, target.KBDid)
 	if !ok {

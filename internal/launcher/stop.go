@@ -493,7 +493,7 @@ func Stop(u *UI, args []string) int {
 		runtimes = installedRuntimes()
 	}
 	if len(runtimes) == 0 {
-		u.Refuse(api.ControlErrorCodeRuntimeUnavailable, "No container runtime found. Install Apple Container, Docker, or Podman.")
+		refuseNoRuntime(u)
 		return 1
 	}
 	// Identifiers come from the record only when sweeping exactly the
@@ -882,7 +882,7 @@ func resolveStop(u *UI, ss *StackSet, root, runtime string, del bool) (scope sto
 	if asked.dir != "" {
 		st := localStack(ss, asked.key())
 		if st != nil && st.KBRoot != asked.dir {
-			u.Fail("%s's stack runs from %s, not %s (per %s).", asked.ident.didWeb(), st.KBRoot, asked.dir, statePath())
+			u.Fail("%s's stack is recorded from %s, not %s (per %s).", asked.ident.didWeb(), st.KBRoot, asked.dir, statePath())
 			fmt.Fprintln(os.Stderr, "  Stop it there:  xynolog stop --root "+st.KBRoot)
 			return stopScope{}, nil, false
 		}

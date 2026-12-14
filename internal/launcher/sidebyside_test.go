@@ -88,14 +88,14 @@ func TestAVerbActsOnTheStackOfTheKnowledgeBaseItStandsIn(t *testing.T) {
 }
 
 // --root names a clone. A machine runs one copy of a knowledge base, so
-// another clone of a running one names no stack of its own, and is refused
-// rather than taken for the copy that runs; so is a knowledge base nothing
-// started.
+// another clone of a recorded one names no stack of its own, and is refused
+// rather than taken for the copy that is recorded; so is a knowledge base
+// nothing started.
 func TestRootNamesTheCloneItsStackRunsFrom(t *testing.T) {
 	harness.Home(t)
 	running, twin := kbNamed(t, "example.org:a"), kbNamed(t, "example.org:a")
 	recordedAt(t, running)
-	if st, ok, said := selected(t, twin); ok || st != nil || !strings.Contains(said, "runs from "+running) {
+	if st, ok, said := selected(t, twin); ok || st != nil || !strings.Contains(said, "is recorded from "+running) {
 		t.Errorf("--root of a twin clone chose %+v (ok %v), want a refusal naming %s:\n%s", st, ok, running, said)
 	}
 	idle := kbNamed(t, "example.org:c")
@@ -162,7 +162,7 @@ func TestChangesMadeAtOnceEachLand(t *testing.T) {
 		})
 		wg.Go(func() {
 			saveStack(&StackState{Runtime: "container", KBRoot: fmt.Sprintf("/kb/%d", i),
-				KBDid: fmt.Sprintf("did:web:example.org:kb-%d", i), Services: map[string]ServiceState{}})
+				KBDid: kbDid(fmt.Sprintf("did:web:example.org:kb-%d", i)), Services: map[string]ServiceState{}})
 		})
 	}
 	wg.Wait()
@@ -178,8 +178,8 @@ func TestChangesMadeAtOnceEachLand(t *testing.T) {
 // stack's alone.
 func TestACodespaceForwardSkipsEveryLocalStacksPorts(t *testing.T) {
 	ss := &StackSet{Stacks: map[string]*StackState{
-		"local:a": {KBRoot: "/kb/a", KBDid: "did:web:a", Ports: []int{4000}},
-		"local:b": {KBRoot: "/kb/b", KBDid: "did:web:b", Ports: []int{4001}},
+		"local:a": {KBRoot: "/kb/a", KBDid: kbDid("did:web:a"), Ports: []int{4000}},
+		"local:b": {KBRoot: "/kb/b", KBDid: kbDid("did:web:b"), Ports: []int{4001}},
 	}}
 	if got := allocatePort(ss, "o/n", 4000); got <= 4001 {
 		t.Errorf("a codespace forward was given %d, which a local stack claims", got)
@@ -190,7 +190,7 @@ func TestACodespaceForwardSkipsEveryLocalStacksPorts(t *testing.T) {
 // stack's record holds: it serves them all.
 func TestACodespaceForwardSkipsTheSharedIssuersPorts(t *testing.T) {
 	ss := &StackSet{
-		Stacks: map[string]*StackState{"local:a": {KBRoot: "/kb/a", KBDid: "did:web:a", Ports: []int{4000}}},
+		Stacks: map[string]*StackState{"local:a": {KBRoot: "/kb/a", KBDid: kbDid("did:web:a"), Ports: []int{4000}}},
 		Shared: map[string]*ServiceState{sharedContainer("identity"): {Container: sharedContainer("identity"), Ports: []int{8080, 18080}}},
 	}
 	if got := allocatePort(ss, "o/n", 8080); got == 8080 || got == 18080 {

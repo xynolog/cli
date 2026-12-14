@@ -24,8 +24,8 @@ func issuerForClean(u *UI) (stop func(), ok bool) {
 		u.Fail("%v", err)
 		return nil, false
 	}
-	rt, ok := cleanRuntime(u)
-	if !ok {
+	rt, ok := SelectRuntime(u, "")
+	if !ok || !preflightRuntime(u, rt) {
 		return nil, false
 	}
 	var vars []string

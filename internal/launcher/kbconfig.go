@@ -30,7 +30,7 @@ type kbIdentity struct {
 	SiteName string // site.siteName
 	Domain   string // site.domain — did:web colon-path form
 	// did is the DID Domain names (xynolog.KbDid), read with it.
-	did api.UserId
+	did api.KbDid
 }
 
 // kbRoot: a knowledge base's root as a command resolved it — its directory,
@@ -52,13 +52,13 @@ func (r kbRoot) key() string {
 // A nil *kbIdentity is a knowledge base that commits no project file: it has
 // no identity, and its name is its directory's.
 
-// didWeb renders the full did:web identifier, "" when there is no project
-// file.
-func (k *kbIdentity) didWeb() string {
+// didWeb is the knowledge base's did:web identifier, the zero KbDid when
+// there is no project file.
+func (k *kbIdentity) didWeb() api.KbDid {
 	if k == nil {
-		return ""
+		return api.KbDid{}
 	}
-	return k.did.String()
+	return k.did
 }
 
 // domain is the KB's permanent did:web identity as its project file declares

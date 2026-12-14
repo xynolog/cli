@@ -14,10 +14,10 @@ import (
 
 // statusSnapshot: each knowledge base of views and of codespaces, and the
 // services they share.
-func statusSnapshot(ss *StackSet, views []stackView, cwd kbRoot, codespaces []*StackState) api.StatusSnapshotResult {
+func statusSnapshot(ss *StackSet, answers *runtimeAnswers, views []stackView, cwd kbRoot, codespaces []*StackState) api.StatusSnapshotResult {
 	published := publishedKBs(ss)
 	tokens := LoadTokens()
-	out := api.StatusSnapshotResult{KnowledgeBases: []api.KnowledgeBaseStatus{}, Shared: sharedStatuses(views, ss)}
+	out := api.StatusSnapshotResult{KnowledgeBases: []api.KnowledgeBaseStatus{}, Shared: sharedStatuses(views, ss, answers)}
 	for _, v := range views {
 		if v.st == nil && v.key == "" {
 			continue // no knowledge base: only the shared services are asked of
@@ -42,6 +42,7 @@ func knowledgeBaseStatus(v stackView, ss *StackSet, cwd kbRoot, published []publ
 		root = st.KBRoot
 	}
 	kb.Root = stated(root)
+	kb.StartsUnder = stated(api.Runtime(startRuntime(ss, v.key)))
 	if root != "" {
 		ident, err := readKBIdentity(root)
 		if err != nil {
@@ -86,8 +87,8 @@ func knowledgeBaseStatus(v stackView, ss *StackSet, cwd kbRoot, published []publ
 	}
 	kb.Services = append(kb.Services, signsIn)
 	kb.Healthy = healthy
-	if st != nil && st.KBDid != "" {
-		kb.Workload = workloadStatus(v, st.KBDid, kb.Services, collectorReadout(v.at))
+	if st != nil && !st.KBDid.IsZero() {
+		kb.Workload = workloadStatus(v, st.KBDid.String(), kb.Services, collectorReadout(v.at))
 	}
 	return kb
 }
@@ -177,7 +178,7 @@ func sessionOf(key string, base *string, tokens map[string]xynolog.SignIn) *api.
 // sharedStatuses: the services the knowledge bases of views share, group by
 // group, each once, then each the machine serves for the knowledge bases that
 // name it. The Browser is reported and never counted.
-func sharedStatuses(views []stackView, ss *StackSet) []api.ServiceStatus {
+func sharedStatuses(views []stackView, ss *StackSet, answers *runtimeAnswers) []api.ServiceStatus {
 	out := []api.ServiceStatus{}
 	for _, g := range serviceGroups {
 		if !g.shared() {
@@ -186,10 +187,10 @@ func sharedStatuses(views []stackView, ss *StackSet) []api.ServiceStatus {
 		for _, role := range g.roles {
 			switch role {
 			case "browser":
-				out = append(out, serviceStatus(browserRow(ss), g.name, false, nil))
+				out = append(out, serviceStatus(browserRow(ss, answers), g.name, false, nil))
 				continue
 			case "identity":
-				r, serves := issuerServerRow(ss, views)
+				r, serves := issuerServerRow(ss, answers, views)
 				out = append(out, serviceStatus(r, g.name, len(serves) > 0, serves))
 				continue
 			}
@@ -209,7 +210,7 @@ func sharedStatuses(views []stackView, ss *StackSet) []api.ServiceStatus {
 		}
 	}
 	for _, role := range machineServedRoles {
-		r, serves := machineServedRow(ss, views, role)
+		r, serves := machineServedRow(ss, answers, views, role)
 		if len(serves) == 0 && r.rec == nil {
 			continue
 		}
@@ -240,8 +241,10 @@ func serviceStatus(r statusRow, group api.ServiceGroup, counted bool, serves []s
 	if r.rt != "—" {
 		s.RunsOn = stated(r.rt)
 	}
-	switch r.word {
-	case "running", "reachable", "unreachable", "absent":
+	switch {
+	case r.unknown:
+		s.State = api.ServiceStatusStateUnknown
+	case r.word == "running" || r.word == "reachable" || r.word == "unreachable" || r.word == "absent":
 		s.State = api.ServiceStatusState(r.word)
 	default:
 		s.State = "stopped"

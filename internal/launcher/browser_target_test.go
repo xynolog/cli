@@ -28,7 +28,7 @@ func TestBrowserTargetFallsBackToTheStableNameForAStaleID(t *testing.T) {
 	ss := &StackSet{Shared: map[string]*ServiceState{"xynolog-browser": {
 		Container: "xynolog-browser", ID: "0000deadbeef", Runtime: "docker", Endpoint: harness.LiveOrigin(t),
 	}}}
-	p := BrowserTarget(ss, "")
+	p := BrowserTarget(ss, "", nil)
 	if !p.Running {
 		t.Errorf("Running = false for an endpoint that answers")
 	}
@@ -45,10 +45,10 @@ func TestBrowserTargetPrefersTheOverrideOverTheRecord(t *testing.T) {
 	live := harness.LiveOrigin(t)
 	ss := &StackSet{Shared: map[string]*ServiceState{"xynolog-browser": {Container: "xynolog-browser", Endpoint: harness.DeadOrigin(t)}}}
 
-	if p := BrowserTarget(ss, live); !p.Running || p.Endpoint != live {
+	if p := BrowserTarget(ss, live, nil); !p.Running || p.Endpoint != live {
 		t.Errorf("override ignored: endpoint %q running %v, want %q true", p.Endpoint, p.Running, live)
 	}
-	if p := BrowserTarget(&StackSet{}, ""); p.Endpoint != "" || p.Running {
+	if p := BrowserTarget(&StackSet{}, "", nil); p.Endpoint != "" || p.Running {
 		t.Errorf("no record, no flag: endpoint %q running %v, want none, not running", p.Endpoint, p.Running)
 	}
 }

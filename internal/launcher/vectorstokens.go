@@ -93,7 +93,7 @@ func vectorsTokenEnv(fc flowCtx, svc string) ([]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s's token to the vector index is minted from Qdrant's key, which this start did not load", svc)
 		}
-		token, err := vectorsToken(key, svc, fc.kb.ident.didWeb())
+		token, err := vectorsToken(key, svc, fc.kb.ident.didWeb().String())
 		if err != nil {
 			return nil, err
 		}

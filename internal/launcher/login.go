@@ -175,7 +175,7 @@ func GatewayBase(st *StackState) (string, error) {
 func localBase(u *UI, st *StackState, verb string) (string, bool) {
 	base, err := GatewayBase(st)
 	if err != nil {
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "%v, so %s cannot reach its KB.", err, verb)
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "%v, so %s cannot reach its KB.", err, verb)
 		fmt.Fprintln(os.Stderr, "  Start it:  xynolog start")
 		return "", false
 	}

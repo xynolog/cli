@@ -10,7 +10,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/sigstore/protobuf-specs v0.5.2
 	github.com/sigstore/sigstore-go v1.4.0
-	github.com/xynolog/sdk/go v0.8.4-dev.20261212182853.g7a5e047
+	github.com/xynolog/sdk/go v0.8.4-dev.20261214062452.gfdad70b
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0

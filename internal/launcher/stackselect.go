@@ -142,11 +142,11 @@ func rootLocalStack(u *UI, ss *StackSet, root string) (*StackState, bool) {
 	st := localStack(ss, kbRoot{dir: dir, ident: ident}.key())
 	switch {
 	case st == nil:
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "No stack of %s is recorded (per %s).", dir, statePath())
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "No stack of %s is recorded (per %s).", dir, statePath())
 		fmt.Fprintln(os.Stderr, "  Start it:  xynolog start --root "+dir)
 		return nil, false
 	case st.KBRoot != dir:
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "%s's stack runs from %s, not %s (per %s).", ident.didWeb(), st.KBRoot, dir, statePath())
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "%s's stack is recorded from %s, not %s (per %s).", ident.didWeb(), st.KBRoot, dir, statePath())
 		return nil, false
 	}
 	return st, true
@@ -169,7 +169,7 @@ func repoCodespaceStack(u *UI, ss *StackSet, repo string) (*StackState, bool) {
 		return nil, false
 	}
 	if !found {
-		u.Refuse(api.ControlErrorCodeStackNotRunning, "%s has no codespace.", repo)
+		u.Refuse(api.ControlErrorCodeStackNotRecorded, "%s has no codespace.", repo)
 		for _, c := range codespaceStacks(ss) {
 			fmt.Fprintf(os.Stderr, "    recorded: %s\n", c.Codespace.Repo)
 		}

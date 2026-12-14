@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // A store's stamp mismatch is resolved in preflight, and resolution must
@@ -14,7 +15,7 @@ import (
 // owner's own prep would resolve the same mismatch again, mid-boot.
 func TestResolveStoreStampRestampsOnResolution(t *testing.T) {
 	harness.Home(t)
-	key := rootKey("", t.TempDir())
+	key := rootKey(api.KbDid{}, t.TempDir())
 	// A runtime that accepts the store clear. What the clear removes is the
 	// root package's to assert (TestStateProjectionAutoCleans, through
 	// fakert); this test is about the stamp.
@@ -61,7 +62,7 @@ func TestResolveStoreStampRestampsOnResolution(t *testing.T) {
 	meta.Stores["identity-store"] = storeMeta{Image: "pg:old"}
 	saveRootMeta(pgHome, meta)
 
-	for _, asking := range []string{key, rootKey("did:web:owner.github.io:other-kb", "")} {
+	for _, asking := range []string{key, rootKey(kbDid("did:web:owner.github.io:other-kb"), "")} {
 		if x.resolveStoreStamp("identity-store", stateStores["identity-store"], "pg:new", asking) {
 			t.Fatalf("an identity-store mismatch must refuse, whichever knowledge base asks (%s)", asking)
 		}

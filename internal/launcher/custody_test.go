@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // Two mechanisms share the word "secret".
@@ -33,7 +34,7 @@ func custodyKey(t *testing.T) string {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return rootKey("", root)
+	return rootKey(api.KbDid{}, root)
 }
 
 // A custody value survives a restart: the second process gets the FIRST
@@ -86,7 +87,7 @@ func TestTheSharedIssuersPasswordsAreTheMachines(t *testing.T) {
 	if !ok {
 		t.Fatal("no PostgreSQL password")
 	}
-	other := rootKey("did:web:owner.github.io:other-kb", "")
+	other := rootKey(kbDid("did:web:owner.github.io:other-kb"), "")
 	if again, _ := loadOrCreateDaemonCredential(u, other, "identity-store", machine); again != postgres {
 		t.Errorf("another knowledge base's start reads PostgreSQL's password as %q, want the machine's %q", again, postgres)
 	}

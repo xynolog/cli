@@ -1,6 +1,6 @@
 // Xynolog — host-installed launcher for local Xynolog stacks.
 //
-// Drives the container runtime CLI (Apple `container`, docker, or podman)
+// Drives the container runtime CLI (Apple `container`, podman or docker)
 // directly via subprocesses.
 package main
 
@@ -17,7 +17,7 @@ func usage(w *os.File) {
 	fmt.Fprint(w, `Usage: xynolog <command> [options]
 
 Local Xynolog stack launcher — drives your container runtime
-(Apple container, Docker, or Podman) directly.
+(Apple container, Podman or Docker) directly.
 
 Stack lifecycle:
   init      Birth a new KB here: permanent identity, git repo, registration
@@ -31,6 +31,7 @@ Stack lifecycle:
   run       Run one of a KB's own services once, unsupervised, on your
             document and environment (for the conformance harness)
   signal    Signal a run's instance: term, or kill
+  runtime   Start a container runtime, and wait until it answers (runtime start)
 
 Identity & auth:
   useradd   Create or update a user in the running stack
@@ -139,6 +140,8 @@ func main() {
 		code = launcher.Run(rest)
 	case "signal":
 		code = launcher.Signal(rest)
+	case "runtime":
+		code = launcher.Runtime(rest)
 	case "export":
 		code = launcher.Export(rest)
 	case "import":

@@ -88,7 +88,7 @@ func publishedKBs(ss *StackSet) []publishedKB {
 	var kbs []publishedKB
 	roots := loadRoots().Roots
 	for _, st := range localStacks(ss) {
-		if st.KBDid == "" {
+		if st.KBDid.IsZero() {
 			continue
 		}
 		e := api.DiscoveredKB{Host: "localhost", Port: 4000, Placement: api.KbPlacementLocal,
@@ -117,7 +117,7 @@ func publishedKBs(ss *StackSet) []publishedKB {
 		if c.Codespace.ForwardPort == 0 {
 			continue // no local endpoint to offer
 		}
-		if c.KBDid == "" {
+		if c.KBDid.IsZero() {
 			// A remote KB the launcher cannot identify. Unlike the local case
 			// there is no config here to fix, so this cannot be a refusal and
 			// the entry is dropped. Whether a start should warn about it, or

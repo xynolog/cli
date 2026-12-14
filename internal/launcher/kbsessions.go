@@ -15,6 +15,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/xynolog/sdk/go/api"
 	"github.com/xynolog/sdk/go/bus"
 )
 
@@ -24,7 +25,7 @@ type KnowledgeBase struct {
 	// knowledge base's state key, or "codespace:<owner>/<name>".
 	Key string
 	// Did is the did:web the launcher recorded for it, when it recorded one.
-	Did string
+	Did api.KbDid
 	// Root is a local knowledge base's directory.
 	Root string
 	// Repo is a codespace knowledge base's repository.

@@ -149,7 +149,7 @@ func vectorsForClean(u *UI) (stop func(), key string, ok bool) {
 	if !ok {
 		return nil, "", false
 	}
-	rt, ok := cleanRuntime(u)
+	rt, ok := SelectRuntime(u, "")
 	if !ok {
 		return nil, "", false
 	}

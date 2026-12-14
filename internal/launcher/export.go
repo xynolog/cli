@@ -430,7 +430,7 @@ func writeArchive(root, out string, id *kbIdentity, withGit bool) (count int, to
 		Note:       "Advisory only. This archive is the KB directory; restoring it does not read this file.",
 	}
 	if id != nil {
-		m.KB, m.Did = id.Name, id.didWeb()
+		m.KB, m.Did = id.Name, id.didWeb().String()
 	}
 	blob, _ := json.MarshalIndent(m, "", "  ")
 	if err := tw.WriteHeader(&tar.Header{
