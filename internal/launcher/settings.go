@@ -109,7 +109,7 @@ settings to the one you are in, or the one --root names.
 
 Settings:
   runtime         machine          The container runtime a start uses:
-                                   container, docker or podman
+                                   container, podman or docker
   secret          machine          Where your own secrets come from (pointers,
                                    never values): xynolog settings secret --help
   browser         machine          The Browser's document: the image, memory
@@ -346,7 +346,7 @@ func showRuntime(u *UI, kb kbRoot) []settingLine {
 		return []settingLine{{rec, "recorded by a start with --runtime, or xynolog settings"}}
 	}
 	if found := installedRuntimes(); len(found) > 0 {
-		return []settingLine{{"auto-detect (" + found[0] + ")", "the default: the first of container, docker, podman on PATH"}}
+		return []settingLine{{"auto-detect (" + found[0] + ")", "the default: the first of " + strings.Join(runtimeOrder, ", ") + " on PATH"}}
 	}
 	return []settingLine{{"auto-detect", "the default; no runtime is on PATH"}}
 }

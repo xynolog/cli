@@ -94,7 +94,7 @@ func startCodespace(u *UI, opts startOptions, browser browserDocument) int {
 	// stacks may be recorded at once): --repo → root's origin (create-path
 	// convenience) → the lone recorded codespace stack (bare resume works
 	// from any directory). Several recorded and nothing named → say which.
-	repo, repoDid := opts.repo, ""
+	repo, repoDid := opts.repo, api.KbDid{}
 	cs := codespaceStacks(ss)
 	if repo == "" {
 		_, _, _, rootErr := resolveKBRoot()
@@ -254,7 +254,7 @@ func startCodespace(u *UI, opts startOptions, browser browserDocument) int {
 	}
 	// A --repo-only start has no clone to read an identity from; don't drop
 	// one we learned earlier.
-	if newSt.KBDid == "" && st != nil {
+	if newSt.KBDid.IsZero() && st != nil {
 		newSt.KBDid = st.KBDid
 	}
 	// The issuer's port is kept across resumes while it is free (forwardIssuer).
@@ -412,7 +412,7 @@ func originCodespace(cs []*StackState, root string) *StackState {
 
 // repoFromRoot: the create-path convenience — resolve the KB root as usual
 // and read the slug from its origin remote.
-func repoFromRoot(u *UI, opts startOptions) (slug string, did string, code int) {
+func repoFromRoot(u *UI, opts startOptions) (slug string, did api.KbDid, code int) {
 	var root string
 	var ident *kbIdentity
 	var err error
@@ -426,19 +426,19 @@ func repoFromRoot(u *UI, opts startOptions) (slug string, did string, code int) 
 		if !projectFileRefused(err) {
 			fmt.Fprintln(os.Stderr, "  Pass --repo <owner>/<name>, or run from a KB clone (its origin supplies the repo).")
 		}
-		return "", "", 1
+		return "", api.KbDid{}, 1
 	}
 	origin, err := capture("git", "-C", root, "remote", "get-url", "origin")
 	if err != nil || origin == "" {
 		u.Fail("Cannot read the origin remote of %s.", root)
 		fmt.Fprintln(os.Stderr, "  Pass --repo <owner>/<name>.")
-		return "", "", 1
+		return "", api.KbDid{}, 1
 	}
 	slug, ok := parseGitHubSlug(origin)
 	if !ok {
 		u.Fail("The origin of %s is not a GitHub repo (%s) — codespaces are GitHub-only.", root, origin)
 		fmt.Fprintln(os.Stderr, "  Pass --repo <owner>/<name>, or run from a GitHub clone.")
-		return "", "", 1
+		return "", api.KbDid{}, 1
 	}
 	// This clone IS the repo we are about to launch, so its committed
 	// .xynolog/config.yaml carries that KB's real did:web. Captured here and
@@ -1076,20 +1076,20 @@ func startDetached(name string, args ...string) (int, <-chan struct{}, error) {
 // the two disagree — the record is a claim about which KB this is, and
 // replacing it without a word would erase the evidence.
 func reconcileDid(u *UI, st *StackState, force bool) {
-	if st.KBDid != "" && !force {
+	if !st.KBDid.IsZero() && !force {
 		return
 	}
 	remote, ok := fetchRemoteDid(u, st.Codespace.Name)
-	if !ok || remote == "" {
+	if !ok {
 		return
 	}
 	switch {
-	case st.KBDid == "":
+	case st.KBDid.IsZero():
 		st.KBDid = remote
 		saveStack(st)
-		u.Ok("Recorded KB identity %s", u.Dim(remote))
+		u.Ok("Recorded KB identity %s", u.Dim(remote.String()))
 	case st.KBDid == remote:
-		u.Ok("KB identity confirmed %s", u.Dim(remote))
+		u.Ok("KB identity confirmed %s", u.Dim(remote.String()))
 	default:
 		u.Warn("This codespace's KB identity does not match the record.")
 		fmt.Fprintf(os.Stderr, "    recorded: %s\n", st.KBDid)
@@ -1105,18 +1105,18 @@ func reconcileDid(u *UI, st *StackState, force bool) {
 // lands in /home/vscode, not the workspace, so a relative path silently fails
 // with "No such file or directory". The glob expands remotely and does not
 // depend on the workspace directory's name.
-func fetchRemoteDid(u *UI, name string) (string, bool) {
+func fetchRemoteDid(u *UI, name string) (api.KbDid, bool) {
 	const path = "/workspaces/*/.xynolog/" + projectFileYAML
 	u.Log("Reading KB identity %s", u.Dim("(gh codespace ssh -c "+name+" -- cat "+path+")"))
 	out, err := capture("gh", "codespace", "ssh", "-c", name, "--", "cat", path)
 	if err != nil {
 		u.Warn("Could not read the project file over ssh — identity left as recorded.")
-		return "", false
+		return api.KbDid{}, false
 	}
 	identity, err := yamlKBIdentity(path, []byte(out))
 	if err != nil {
 		u.Warn("The codespace's project file does not hold — identity left as recorded: %v", err)
-		return "", false
+		return api.KbDid{}, false
 	}
 	return identity.didWeb(), true
 }
@@ -1549,8 +1549,8 @@ func printRemoteKBs(u *UI, cs []*StackState) int {
 		// would attach one fork's identity to another's — and did:web is the
 		// permanent identity stamped into the committed event log, so a wrong
 		// one is worse than none.
-		if c.KBDid != "" {
-			fmt.Printf("%s%s\n", pad, u.Dim(c.KBDid))
+		if !c.KBDid.IsZero() {
+			fmt.Printf("%s%s\n", pad, u.Dim(c.KBDid.String()))
 		}
 		row := known[c]
 		state := row.state

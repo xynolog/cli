@@ -136,7 +136,7 @@ func TestAStartHandsEachServiceItsOwnToken(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s, %s: %v", presence, svc, err)
 			}
-			want, _ := vectorsToken("the-key", svc, ident.didWeb())
+			want, _ := vectorsToken("the-key", svc, ident.didWeb().String())
 			if len(env) != 2 || env[0] != "--env" || env[1] != vectorsTokenVar+"="+want {
 				t.Errorf("%s: the %s is handed %q, want its own token in %s", presence, svc, env, vectorsTokenVar)
 			}

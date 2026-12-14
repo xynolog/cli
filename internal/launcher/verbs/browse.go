@@ -428,7 +428,7 @@ type drive struct {
 // it did not happen. A tour that narrates on to step 2 is worse than one that
 // stops.
 func nobodySaw(u *launcher.UI, d drive, override string, launch bool) int {
-	p := launcher.BrowserTarget(launcher.LoadStackSet(), override)
+	p := launcher.BrowserTarget(launcher.LoadStackSet(), override, nil)
 	if !p.Running && launch {
 		next, ok := launchBrowser(u, override)
 		if !ok {
@@ -481,7 +481,7 @@ func launchBrowser(u *launcher.UI, override string) (launcher.BrowserProbe, bool
 		u.Fail("--launch could not start the Browser.")
 		return launcher.BrowserProbe{}, false
 	}
-	return launcher.BrowserTarget(launcher.LoadStackSet(), override), true
+	return launcher.BrowserTarget(launcher.LoadStackSet(), override, nil), true
 }
 
 // busFail turns a bus error into the launcher's voice: a failure the peer

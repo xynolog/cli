@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // powershellKey: the PowerShell that ends in 32 random bytes as hex.
@@ -62,7 +63,7 @@ func TestAnUnreachableStoreNamesTheVariableToSet(t *testing.T) {
 	harness.NoRuntimes(t) // and so no `op` either
 	t.Setenv("JWT_SECRET", "")
 	t.Setenv("KC_BOOTSTRAP_ADMIN_PASSWORD", "")
-	key := rootKey("", t.TempDir())
+	key := rootKey(api.KbDid{}, t.TempDir())
 	if err := saveStoreSetting(key, secretRef{Provider: "op", Path: "Xynolog"}, true); err != nil {
 		t.Fatal(err)
 	}

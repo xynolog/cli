@@ -79,10 +79,10 @@ func resolveKBRoot() (path, source string, ident *kbIdentity, err error) {
 // inside it.
 
 type rootEntry struct {
-	Path     string `json:"path"`
-	Did      string `json:"did,omitempty"`      // did:web identity from .xynolog/config.yaml site.domain
-	SiteName string `json:"siteName,omitempty"` // human label — kept here so even a missing root stays identifiable
-	Config   string `json:"config,omitempty"`   // sticky --config: the config `init` wrote, then whatever a successful start last used explicitly
+	Path     string    `json:"path"`
+	Did      api.KbDid `json:"did,omitzero"`       // did:web identity from .xynolog/config.yaml site.domain
+	SiteName string    `json:"siteName,omitempty"` // human label — kept here so even a missing root stays identifiable
+	Config   string    `json:"config,omitempty"`   // sticky --config: the config `init` wrote, then whatever a successful start last used explicitly
 	// PortBlock: the block of ports this KB's stack is published on
 	// (portBlockOf), kept from its first start until `xynolog forget` drops
 	// the row. Absent until then, and block 0 is a block.
@@ -190,7 +190,7 @@ func upsertRoot(reg *rootsRegistry, kb kbRoot) *rootEntry {
 	// for --root). Drop rows claiming THIS did at OTHER paths that do not
 	// exist on disk; a same-did row whose path exists is a live
 	// clone, not a corpse, and stays.
-	if did := ident.didWeb(); did != "" {
+	if did := ident.didWeb(); !did.IsZero() {
 		kept := reg.Roots[:0]
 		for _, e := range reg.Roots {
 			if e.Did == did && e.Path != path {
@@ -359,7 +359,7 @@ func anotherOnBroker(kb kbRoot, servers string) (rootEntry, bool) {
 	host, port := externalBrokerAt(servers)
 	for e, doc := range otherKnowledgeBases(kb.dir) {
 		external := doc.Spec.Messaging.External
-		if external == nil || (e.Did != "" && e.Did == kb.ident.didWeb()) {
+		if external == nil || (!e.Did.IsZero() && e.Did == kb.ident.didWeb()) {
 			continue
 		}
 		if theirHost, theirPort := externalBrokerAt(external.Servers); strings.EqualFold(theirHost, host) && theirPort == port {
@@ -651,7 +651,7 @@ func forgetRoot(u *UI, arg string) (forgotten, bool) {
 		return forgotten{}, false
 	}
 	if st := localStack(ss, rootKey(e.Did, e.Path)); st != nil && st.KBRoot == e.Path {
-		u.Refuse(api.ControlErrorCodeStackRunning, "%s is a running stack's root (per %s).", e.Path, statePath())
+		u.Refuse(api.ControlErrorCodeStackRecorded, "%s is the root of a recorded stack (per %s).", e.Path, statePath())
 		fmt.Fprintln(os.Stderr, "  Stop it first: xynolog stop --root "+e.Path)
 		return forgotten{}, false
 	}
@@ -671,7 +671,7 @@ func forgetRoot(u *UI, arg string) (forgotten, bool) {
 	// did, so that state belongs to the live twin, and suggesting `clean`
 	// here offers to delete a KB the user still uses.
 	for _, other := range reg.Roots {
-		if other.Did != "" && other.Did == e.Did {
+		if !other.Did.IsZero() && other.Did == e.Did {
 			return f, true
 		}
 	}

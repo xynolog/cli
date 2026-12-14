@@ -45,7 +45,7 @@ func TestDerivePlanIdentityKeycloakProvided(t *testing.T) {
 // bases planned and placed alike have issuers that differ in the realm alone.
 func TestEachKnowledgeBaseHasARealmOfItsOwn(t *testing.T) {
 	issuers := map[string]string{}
-	for _, key := range []string{fixtureKB(t).key(), rootKey("did:web:owner.github.io:other-kb", "")} {
+	for _, key := range []string{fixtureKB(t).key(), rootKey(kbDid("did:web:owner.github.io:other-kb"), "")} {
 		st := fixtureStack(t, "anthropic")
 		plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), key, 0)
 		if err != nil {

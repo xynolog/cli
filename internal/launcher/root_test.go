@@ -30,9 +30,9 @@ func TestReRegistrationDropsMovedKBCorpse(t *testing.T) {
 
 	liveTwin := t.TempDir() // same did, path EXISTS — must survive
 	reg := rootsRegistry{Schema: 1, Roots: []rootEntry{
-		{Path: "/gone/old/family", Did: "did:web:pingel.org"},
-		{Path: liveTwin, Did: "did:web:pingel.org"},
-		{Path: "/gone/unrelated", Did: "did:web:other.example"},
+		{Path: "/gone/old/family", Did: kbDid("did:web:pingel.org")},
+		{Path: liveTwin, Did: kbDid("did:web:pingel.org")},
+		{Path: "/gone/unrelated", Did: kbDid("did:web:other.example")},
 	}}
 	if err := writeRoots(reg); err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestTheKnowledgeBaseHereThatNamesTheSameBrokerIsFound(t *testing.T) {
 				}
 				reg.Roots = append(reg.Roots, rootEntry{Path: root, Did: ident.didWeb()})
 			}
-			reg.Roots = append(reg.Roots, rootEntry{Path: "/kb/gone", Did: "did:web:example.org:gone"})
+			reg.Roots = append(reg.Roots, rootEntry{Path: "/kb/gone", Did: kbDid("did:web:example.org:gone")})
 			if err := writeRoots(reg); err != nil {
 				t.Fatal(err)
 			}

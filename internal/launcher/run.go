@@ -124,8 +124,8 @@ func hostAddress(u *UI, rt string) (string, bool) {
 }
 
 // runRuntime: the runtime a run or a signal of the knowledge base keyed key
-// asks — the one named, else the one its stack's record names, else the
-// first installed. ok=false: refused, and said.
+// asks: the one named, else the one a start of it uses (startRuntime).
+// ok=false: refused, and said.
 func runRuntime(u *UI, key, named string) (string, bool) {
 	if named != "" {
 		return SelectRuntime(u, named)
@@ -134,10 +134,11 @@ func runRuntime(u *UI, key, named string) (string, bool) {
 	if ss.refuseUnreadable(u) {
 		return "", false
 	}
-	if st := localStack(ss, key); st != nil && st.Runtime != "" && onPath(st.Runtime) {
-		return st.Runtime, true
+	if rt := startRuntime(ss, key); rt != "" {
+		return rt, true
 	}
-	return SelectRuntime(u, "")
+	refuseNoRuntime(u)
+	return "", false
 }
 
 // runTarget: the knowledge base a run or a signal names, by its root.
@@ -370,7 +371,7 @@ func runService(ctx context.Context, u *UI, spec runSpec, sink runSink) (runEnde
 		return runEnded{}, false
 	}
 	image, memory, ok := runImage(u, kb, spec.service)
-	if !ok {
+	if !ok || !preflightRuntime(u, rt) || !preflightImages(u, rt, []string{image}) {
 		return runEnded{}, false
 	}
 	if !locallyBuilt(image) {
@@ -755,7 +756,7 @@ conformance harness); xynolog start runs a stack.
   --root <path>         the knowledge base whose documents name the image
   --instance <name>     the instance's name: lower case, digits and hyphens,
                         unique among the knowledge base's instances here
-  --runtime <name>      container, docker or podman
+  --runtime <name>      container, podman or docker
   --document <file>     the file whose text is written, as it is, where the
                         image's arguments say the service reads its document
   --arg <arg>           an argument, in place of the image's own (repeated,
@@ -885,7 +886,7 @@ settle on the way out is settled. The run answers with the instance's exit.
 
   --root <path>     the knowledge base the run belongs to; else the one you
                     stand in
-  --runtime <name>  container, docker or podman
+  --runtime <name>  container, podman or docker
 `
 
 // Signal implements `xynolog signal`.

@@ -44,7 +44,7 @@ func TestRuntimeFlagSplitsPlatformFromRuntime(t *testing.T) {
 // on a codespace exactly when it has a placement. Two fields could disagree;
 // one cannot.
 func TestPlatformIsDerivedFromThePlacement(t *testing.T) {
-	local := &StackState{Runtime: "container", KBDid: "did:web:example.org:kb", KBRoot: "/kb"}
+	local := &StackState{Runtime: "container", KBDid: kbDid("did:web:example.org:kb"), KBRoot: "/kb"}
 	if local.platform() != platformLocal {
 		t.Errorf("a stack with no placement is %q, want local", local.platform())
 	}

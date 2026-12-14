@@ -1,4 +1,13 @@
 git -C <kb-root> rev-parse --show-toplevel
+container system status
+container image inspect ghcr.io/xynolog/xynolog-gateway:local
+container image inspect ghcr.io/xynolog/xynolog-archivist:local
+container image inspect ghcr.io/xynolog/xynolog-librarian:local
+container image inspect ghcr.io/xynolog/xynolog-dispatcher:local
+container image inspect ghcr.io/xynolog/xynolog-smelter:local
+container image inspect ghcr.io/xynolog/xynolog-weaver:local
+container image inspect ghcr.io/xynolog/xynolog-worker:local
+container image inspect ghcr.io/xynolog/xynolog-browser:local
 container run --rm busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e sh -c ip route | awk '/default/{print $3}'
 container logs xynolog-example.github.io-test-kb-weaver
 container logs xynolog-example.github.io-test-kb-smelter

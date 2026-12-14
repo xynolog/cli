@@ -86,6 +86,7 @@ func renderServicePlan(rt, lan string, kb kbRoot, opts startOptions, userEnv []s
 	x := &planExec{rt: rt, lan: lan, kb: kb}
 	x.c("xynolog start %s --dry-run — the exact runtime commands a real", opts.asked())
 	x.c("run would execute, in order. Values known only at runtime appear as <placeholders>.")
+	x.preflight(startImages(plan, browser, opts))
 	x.stateHomeDocumentWrites(browser, plan)
 	flowServices(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, restart: true, browser: browser})
 }

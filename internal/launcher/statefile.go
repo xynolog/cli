@@ -72,7 +72,7 @@ type StackState struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	Runtime   string    `json:"runtime"`
 	KBRoot    string    `json:"kbRoot,omitempty"`
-	KBDid     string    `json:"kbDid,omitempty"` // did:web from .xynolog/config.yaml
+	KBDid     api.KbDid `json:"kbDid,omitzero"` // did:web from .xynolog/config.yaml
 	Config    string    `json:"config,omitempty"`
 	HostAddr  string    `json:"hostAddr,omitempty"`
 	// LanAddr: this Mac's address on the network, when the stack was started

@@ -27,6 +27,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -519,6 +520,10 @@ func (s *controlServer) reply(id json.Marshaler, result json.RawMessage, failure
 
 // notify sends a notification about req, held to its schema first.
 func (s *controlServer) notify(req *controlRequest, method string, params any) {
+	if !slices.Contains(req.method.Sends, method) {
+		fmt.Fprintf(s.diag, "✗ control: %s sends none of %s (its row lists %s), and one is not sent\n", req.method.Name, method, strings.Join(req.method.Sends, ", "))
+		return
+	}
 	text, err := json.Marshal(params)
 	if err == nil {
 		if fault := s.schemas.check(controlNotificationSchema(method), text); fault != nil {
@@ -558,9 +563,15 @@ func (req *controlRequest) progress(kind api.ProgressKind, text string) {
 	req.server.notify(req, "notifications/progress", api.Progress{RequestId: req.id, Kind: kind, Text: scrubSecrets(stripANSI(text))})
 }
 
-// ui: the UI req's operation speaks through, each line its progress.
+// ui: the UI req's operation speaks through: each line its progress, when
+// its method's row lists progress, and nothing, never the terminal, when it
+// lists none.
 func (req *controlRequest) ui() *UI {
-	return &UI{said: req.progress, refused: &refusal{}}
+	said := req.progress
+	if !slices.Contains(req.method.Sends, "notifications/progress") {
+		said = func(api.ProgressKind, string) {}
+	}
+	return &UI{said: said, refused: &refusal{}}
 }
 
 // controlFailure: why an operation failed, as its error states it.

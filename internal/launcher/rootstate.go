@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/xynolog/sdk/go/api"
 )
 
 // dataDir is the launcher's data home on this machine (dataDirFor). "" when
@@ -49,8 +51,8 @@ var keyUnsafe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 // it resolved its root, or a record's (stack.json's kbDid/kbRoot), where
 // re-reading .xynolog/config.yaml would answer for the wrong tree (or none,
 // for an orphan).
-func rootKey(did, root string) string {
-	if d, ok := strings.CutPrefix(did, "did:web:"); ok && d != "" {
+func rootKey(did api.KbDid, root string) string {
+	if d, ok := strings.CutPrefix(did.String(), "did:web:"); ok && d != "" {
 		return keyUnsafe.ReplaceAllString(d, "-")
 	}
 	abs, err := filepath.Abs(root)

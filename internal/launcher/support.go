@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -445,13 +446,6 @@ func captureWhy(name string, args ...string) (out, why string) {
 
 // --- Runtime selection ---
 
-// runtimeOrder is the auto-detect order; on a Mac with several installed,
-// Apple `container` wins. These are the argv variants of one mechanism —
-// running a container — and they are the only values here: `codespace` is a
-// PLATFORM, parsed off the same flag but onto the other axis, and it
-// dispatches before selection ever runs.
-var runtimeOrder = []string{"container", "docker", "podman"}
-
 func onPath(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
@@ -467,13 +461,13 @@ func installedRuntimes() []string {
 	return found
 }
 
-// SelectRuntime validates an explicit --runtime, or auto-detects first-found.
+// SelectRuntime: the runtime requested, when the launcher drives it and this
+// machine has it, else, with none requested, the machine's (machineRuntime).
+// ok=false: refused, and said.
 func SelectRuntime(u *UI, requested string) (string, bool) {
 	if requested != "" {
-		switch requested {
-		case "container", "docker", "podman":
-		default:
-			u.Fail("Unknown --runtime '%s' (expected: container, docker, or podman)", requested)
+		if !slices.Contains(runtimeOrder, requested) {
+			u.Fail("Unknown --runtime '%s' (expected one of: %s)", requested, strings.Join(runtimeOrder, ", "))
 			return "", false
 		}
 		if !onPath(requested) {
@@ -482,11 +476,17 @@ func SelectRuntime(u *UI, requested string) (string, bool) {
 		}
 		return requested, true
 	}
-	if found := installedRuntimes(); len(found) > 0 {
-		return found[0], true
+	if rt, _ := machineRuntime(); rt != "" {
+		return rt, true
 	}
-	u.Fail("No container runtime found. Install Apple Container, Docker, or Podman.")
+	refuseNoRuntime(u)
 	return "", false
+}
+
+// refuseNoRuntime: the refusal of a request that needs a container runtime,
+// on a machine with none on PATH.
+func refuseNoRuntime(u *UI) {
+	u.Refuse(api.ControlErrorCodeRuntimeUnavailable, "No container runtime found. Install Apple container, Podman or Docker.")
 }
 
 // --- Health waits ---

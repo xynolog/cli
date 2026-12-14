@@ -8,6 +8,7 @@ package launcher
 // plan is a plan, not a transcript.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -597,25 +598,12 @@ func (x *liveExec) resolveAddr() (string, bool) {
 }
 
 // daemonDownFixit: an empty host-address probe usually isn't networking at
-// all — the runtime's daemon is down, and the probe is merely the first
-// command in a start whose failure is fatal (the preflight sweeps that run
-// before it swallow their errors). Ask the runtime directly; when its own
-// liveness check fails, say WHICH check failed and name the likely fix —
-// a failed check is evidence, not proof, so the wording claims no more.
+// all: the runtime stopped answering after the start's preflight asked it.
+// Ask it again; when it refuses, say which check failed and the fix. A
+// failed check is evidence, not proof, so the wording claims no more.
 func daemonDownFixit(rt string) string {
-	switch rt {
-	case "container":
-		if runSilent(rt, "system", "status") != nil {
-			return "`container system status` failed — the runtime's API server looks down. Start it: container system start"
-		}
-	case "docker":
-		if runSilent(rt, "info") != nil {
-			return "`docker info` failed — the Docker daemon looks unreachable. Start Docker Desktop (or dockerd), then retry."
-		}
-	case "podman":
-		if runSilent(rt, "info") != nil {
-			return "`podman info` failed — the Podman machine looks unreachable. Start it: podman machine start"
-		}
+	if askRuntime(context.Background(), rt) == api.RuntimeVerdictRefuses {
+		return driverOf(rt).refuses
 	}
 	return ""
 }
@@ -1157,7 +1145,7 @@ func (x *liveExec) stateMounts(role string, spec stateStoreSpec, image string, k
 	}
 	if !spec.machine {
 		meta.KBRoot = kb.dir
-		meta.Did = kb.ident.didWeb()
+		meta.Did = kb.ident.didWeb().String()
 	}
 	meta.Stores[role] = storeMeta{Image: stampOf(image)}
 	saveRootMeta(dir, meta)

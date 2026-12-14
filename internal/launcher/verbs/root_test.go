@@ -30,7 +30,7 @@ func TestEveryVerbActsOnTheStackItsRootNames(t *testing.T) {
 	}
 	named := localStack(launcher.ServiceState{Container: "xynolog-example.org-kb-gateway"})
 	named.KBRoot = root
-	other := &launcher.StackState{Runtime: "container", KBDid: "did:web:example.org:other", KBRoot: "/other",
+	other := &launcher.StackState{Runtime: "container", KBDid: kbDid("did:web:example.org:other"), KBRoot: "/other",
 		Services: map[string]launcher.ServiceState{"gateway": {Endpoint: "http://localhost:4010/api/health"}}}
 	recordStacks(t, named, other)
 	t.Chdir(t.TempDir())

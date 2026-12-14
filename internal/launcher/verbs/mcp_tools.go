@@ -21,13 +21,13 @@ import (
 
 // listedKnowledgeBase is one row of knowledge_bases' answer.
 type listedKnowledgeBase struct {
-	Kb         string `json:"kb"`
-	Did        string `json:"did,omitempty"`
-	Root       string `json:"root,omitempty"`
-	Repo       string `json:"repo,omitempty"`
-	SignedInAs string `json:"signedInAs,omitempty"`
-	Renews     bool   `json:"renews"`
-	ForwardUp  *bool  `json:"forwardUp,omitempty"`
+	Kb         string    `json:"kb"`
+	Did        api.KbDid `json:"did,omitzero"`
+	Root       string    `json:"root,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+	SignedInAs string    `json:"signedInAs,omitempty"`
+	Renews     bool      `json:"renews"`
+	ForwardUp  *bool     `json:"forwardUp,omitempty"`
 }
 
 // mcpHandlers: each tool's work, by the tool's name. TestMCPHandlersAreTheTools

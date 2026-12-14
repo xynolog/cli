@@ -66,11 +66,13 @@ func validationServer(t *testing.T) (*controlServer, *lockedBuffer) {
 		return func(*controlRequest, *UI) (any, *controlFailure) {
 			switch method {
 			case "launcher.about":
-				return api.AboutResult{Development: true, ApiVersions: []string{string(api.ApiVersionControlXynologOrgV1alpha1)}, ImageRegistry: imageRegistry, Runtimes: []api.RuntimeState{}}, nil
+				return api.AboutResult{Development: true, ApiVersions: []string{string(api.ApiVersionControlXynologOrgV1alpha1)}, ImageRegistry: imageRegistry}, nil
 			case "identity.useradd":
 				return api.IdentityUseraddResult{Email: "person@example.com", Identity: "did:web:example.com:users:1", Created: true}, nil
 			case "identity.users.list":
 				return api.IdentityUsersListResult{Users: []api.IdentityUser{}}, nil
+			case "runtimes.status":
+				return api.RuntimesStatusResult{Runtimes: []api.RuntimeState{}}, nil
 			default:
 				return map[string]any{}, nil
 			}

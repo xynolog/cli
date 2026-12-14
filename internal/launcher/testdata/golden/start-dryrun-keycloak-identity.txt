@@ -1,5 +1,7 @@
 # xynolog start --dry-run — the exact runtime commands a real run would
 # execute, in order. Values known only at runtime appear as <placeholders>.
+# preflight, before any secret is read: refused unless container answers within 10s, and each image built on this machine is here
+container system status
 # write <state-home>/stack/browser.yaml: the Browser's document, from the launcher's catalog
 # write <state-home>/stack/workers.yaml: the worker's document, from the launcher's catalog
 # probe: container run --rm busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e sh -c "ip route | awk '/default/{print $3}'" → <host-addr>

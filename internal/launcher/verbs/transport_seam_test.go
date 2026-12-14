@@ -12,6 +12,7 @@ import (
 	"github.com/xynolog/cli/internal/launcher/harness"
 
 	xynolog "github.com/xynolog/sdk/go"
+	"github.com/xynolog/sdk/go/api"
 	"github.com/xynolog/sdk/go/bus"
 	"github.com/xynolog/sdk/go/xynologtest"
 )
@@ -28,7 +29,7 @@ import (
 // localStack: the knowledge base's local stack the fixtures record, its
 // gateway as given.
 func localStack(gateway launcher.ServiceState) *launcher.StackState {
-	return &launcher.StackState{Runtime: "container", KBDid: "did:web:example.org:kb", KBRoot: "/kb",
+	return &launcher.StackState{Runtime: "container", KBDid: kbDid("did:web:example.org:kb"), KBRoot: "/kb",
 		Services: map[string]launcher.ServiceState{"gateway": gateway}}
 }
 
@@ -148,4 +149,13 @@ func TestBeckonReportsTheTransportsSubscriberCount(t *testing.T) {
 			t.Errorf("subscribers=%d: output %q missing %q", c.subscribers, out, c.want)
 		}
 	}
+}
+
+// kbDid: text as a KbDid, for a test's literal.
+func kbDid(text string) api.KbDid {
+	did, err := api.ParseKbDid(text)
+	if err != nil {
+		panic(err)
+	}
+	return did
 }

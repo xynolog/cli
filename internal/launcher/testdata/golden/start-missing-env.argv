@@ -1,1 +1,2 @@
 git -C <kb-root> rev-parse --show-toplevel
+container system status

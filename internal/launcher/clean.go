@@ -292,7 +292,7 @@ func Clean(args []string) int {
 		for _, sd := range storeDirsUnder(tg.path, store) {
 			if rt == "" {
 				var ok bool
-				if rt, ok = cleanRuntime(u); !ok {
+				if rt, ok = SelectRuntime(u, ""); !ok {
 					return 1
 				}
 			}
@@ -426,18 +426,6 @@ func storeDirsUnder(path, store string) []string {
 	return out
 }
 
-// cleanRuntime: the runtime whose container empties the stores — the one the
-// last explicit start recorded (roots.json), else whatever is installed. No
-// stack is running here (clean refused that above), so there is no live
-// record to rejoin.
-func cleanRuntime(u *UI) (string, bool) {
-	requested := loadRoots().Runtime
-	if requested != "" && !onPath(requested) {
-		requested = ""
-	}
-	return SelectRuntime(u, requested)
-}
-
 // cleanTarget resolves which root's state to clean, the knowledge base it
 // is, "" for state whose knowledge base is gone, and its DID, as its project
 // file declares it or, for state whose knowledge base is gone, as the state's
@@ -461,11 +449,11 @@ func cleanTarget(u *UI, rootArg string) (key, dir, kbDir, did string, code int) 
 			}
 			return "", "", "", "", 1
 		}
-		key, kbDir, did = kbRoot{dir: root, ident: ident}.key(), root, ident.didWeb()
+		key, kbDir, did = kbRoot{dir: root, ident: ident}.key(), root, ident.didWeb().String()
 	default:
 		root, ident, err := resolveRootArg(rootArg)
 		if err == nil {
-			key, kbDir, did = kbRoot{dir: root, ident: ident}.key(), root, ident.didWeb()
+			key, kbDir, did = kbRoot{dir: root, ident: ident}.key(), root, ident.didWeb().String()
 			break
 		}
 		if projectFileRefused(err) {

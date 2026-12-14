@@ -161,7 +161,7 @@ func logSources(u *UI, runtime, service, repoFlag, rootFlag string) (logSource, 
 	// it read there.
 	codespace := func(c *StackState) bool {
 		did := c.KBDid
-		if did == "" {
+		if did.IsZero() {
 			remote, ok := fetchRemoteDid(u, c.Codespace.Name)
 			if !ok {
 				u.Refuse(api.ControlErrorCodeUnreachable, "%s's knowledge base could not be identified, so its containers cannot be named.", c.Codespace.Repo)
@@ -229,7 +229,7 @@ func logSources(u *UI, runtime, service, repoFlag, rootFlag string) (logSource, 
 		return logSource{}, false
 	}
 	if rt == "" && csName == "" {
-		u.RefusePlain(api.ControlErrorCodeStackNotRunning, "No running Xynolog stack found in any runtime (container/docker/podman).")
+		u.RefusePlain(api.ControlErrorCodeStackNotRecorded, "No Xynolog stack is recorded, and none runs under any runtime (%s).", strings.Join(runtimeOrder, ", "))
 		fmt.Fprintln(os.Stderr, "Start one with xynolog start, or pass --runtime explicitly.")
 		return logSource{}, false
 	}

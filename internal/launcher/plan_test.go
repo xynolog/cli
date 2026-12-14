@@ -597,7 +597,7 @@ func TestStopFallbackVerifiesEveryFiatPortClaim(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	swept := []string{rootKey("", "/kb/one"), rootKey("", "/kb/three")}
+	swept := []string{rootKey(api.KbDid{}, "/kb/one"), rootKey(api.KbDid{}, "/kb/three")}
 	verified := fiatPorts(swept, true)
 	// The documents set these roles' ports and may bind them to somebody
 	// else's service, and a stop with no record reads no document.

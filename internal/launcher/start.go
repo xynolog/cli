@@ -109,7 +109,7 @@ Options:
                         What one of them needs that is not up starts first,
                         and the start says which
   --clean-ollama        Remove the Ollama model cache volume and exit
-  --runtime <name>      Container runtime: container, docker, or podman
+  --runtime <name>      Container runtime: container, podman or docker
                         (default: the machine's recorded preference — the
                         --runtime a successful start last used, kept in
                         roots.json — else the first found on PATH). Or
@@ -369,57 +369,42 @@ func Start(u *UI, args []string) int {
 		}
 	}
 
-	// Runtime selection, three tiers: a live stack's record (correctness —
-	// rejoin what exists, below), then the machine-wide sticky preference
-	// (the --runtime a successful start last used, roots.json), then
-	// auto-detect. Only an EXPLICIT flag naming a missing runtime is an
-	// error; a recorded preference that vanished from PATH just falls back.
-	requested, rtSticky := opts.runtime, false
-	if requested == "" {
-		if rec := loadRoots().Runtime; rec != "" {
-			if onPath(rec) {
-				requested, rtSticky = rec, true
-			} else if !opts.dryRun { // keep the dry-run seam machine-clean
-				u.Warn("Recorded runtime preference '%s' (per %s) is not on PATH — auto-detecting.", rec, rootsPath())
-			}
+	// The runtime: the one a start that names none uses (startRuntime: its
+	// stack's record, else the machine's choice, else the first found), or the
+	// one named. A named one other than the record's is refused rather than
+	// orphan the recorded stack: start's preflight would erase its record and
+	// delete staged configs out from under its live mounts.
+	var rt, rtFrom string
+	if opts.runtime == "" {
+		ss := LoadStackSet()
+		if choice := loadRoots().Runtime; choice != "" && !onPath(choice) && !opts.dryRun { // keep the dry-run seam machine-clean
+			u.Warn("Recorded runtime preference '%s' (per %s) is not on PATH — auto-detecting.", choice, rootsPath())
 		}
-	}
-	rt, ok := SelectRuntime(u, requested)
-	if !ok {
-		return 1
-	}
-	rtFrom := ""
-	switch {
-	case rtSticky:
-		rtFrom = "recorded from last start; override with --runtime"
-	case opts.runtime == "":
-		// Ambiguous auto-detect owns its choice: name the alternatives.
-		if found := installedRuntimes(); len(found) > 1 {
-			others := make([]string, 0, len(found)-1)
-			for _, f := range found {
-				if f != rt {
-					others = append(others, f)
-				}
-			}
-			rtFrom = "auto-detected; also on PATH: " + strings.Join(others, ", ") + " — override with --runtime"
-		}
-	}
-	// The record binds a running stack to its runtime. Implicit selection
-	// prefers it (a bare `start --service worker` must rejoin the stack that
-	// exists, not whatever auto-detect — or the sticky preference — says);
-	// an EXPLICIT mismatch on a non-dry-run refuses rather than orphan the
-	// recorded stack — start's preflight would erase its record and delete
-	// staged configs out from under its live mounts. A record whose runtime
-	// is not installed is stale (that stack cannot be running) and doesn't
-	// bind anything.
-	if recSt := localStack(LoadStackSet(), kb.key()); recSt != nil && recSt.Runtime != "" && recSt.Runtime != rt && onPath(recSt.Runtime) {
-		if opts.runtime == "" {
-			rt = recSt.Runtime
-			rtFrom = ""
+		rt = startRuntime(ss, kb.key())
+		machine, saved := machineRuntime()
+		switch {
+		case rt == "":
+			refuseNoRuntime(u)
+			return 1
+		case rt != machine:
 			u.Log("Using recorded stack's runtime: %s %s", u.Bold(rt), u.Dim("(per "+statePath()+")"))
-		} else if !opts.dryRun {
-			u.Fail("A recorded stack is running under %s (per %s).", recSt.Runtime, statePath())
-			fmt.Fprintln(os.Stderr, "  Stop it first (xynolog stop), or start with --runtime "+recSt.Runtime+".")
+		case saved:
+			rtFrom = "recorded from last start; override with --runtime"
+		default:
+			// Ambiguous auto-detect owns its choice: name the alternatives.
+			if found := installedRuntimes(); len(found) > 1 {
+				others := slices.DeleteFunc(slices.Clone(found), func(f string) bool { return f == rt })
+				rtFrom = "auto-detected; also on PATH: " + strings.Join(others, ", ") + " — override with --runtime"
+			}
+		}
+	} else {
+		var ok bool
+		if rt, ok = SelectRuntime(u, opts.runtime); !ok {
+			return 1
+		}
+		if rec := recordedRuntime(LoadStackSet(), kb.key()); rec != "" && rec != rt && !opts.dryRun {
+			u.Refuse(api.ControlErrorCodeStackRecorded, "A stack of it is recorded under %s (per %s).", rec, statePath())
+			fmt.Fprintln(os.Stderr, "  Stop it first (xynolog stop), or start with --runtime "+rec+".")
 			return 1
 		}
 	}
@@ -444,7 +429,7 @@ func Start(u *UI, args []string) int {
 		// undiscoverable, and defaulting the domain would give every
 		// domain-less KB on the machine one fabricated, colliding identity.
 		// An address wearing a name is precisely the confusion this rule ends.
-		if ident == nil || ident.didWeb() == "" {
+		if ident == nil || ident.didWeb().IsZero() {
 			u.Fail("This knowledge base declares no did:web identity, so it cannot be started.")
 			fmt.Fprintf(os.Stderr, "  Declare it in %s:\n", filepath.Join(root, ".xynolog", projectFileYAML))
 			fmt.Fprintln(os.Stderr, "    site:")
@@ -454,7 +439,7 @@ func Start(u *UI, args []string) int {
 			return 1
 		}
 		if ident.SiteName != "" {
-			u.Log("KB: %s %s", u.Bold(ident.SiteName), u.Dim(ident.didWeb()))
+			u.Log("KB: %s %s", u.Bold(ident.SiteName), u.Dim(ident.didWeb().String()))
 		}
 		if !opts.dryRun {
 			warnICloudRoot(u, root)
@@ -466,6 +451,11 @@ func Start(u *UI, args []string) int {
 		u.Log("Container runtime: %s", u.Bold(rt))
 	}
 	if opts.group.name != "" {
+		// What of the group is up is the runtime's to say, so it is asked
+		// first whether it answers.
+		if !opts.dryRun && !preflightRuntime(u, rt) {
+			return 1
+		}
 		up, ok := runningFor(u, kb, rt, plan)
 		if !ok {
 			return 1
@@ -521,6 +511,18 @@ func Start(u *UI, args []string) int {
 	var serving workerServing
 	if st != nil {
 		vars, serving = secretsRead(placement{st: st, plan: plan}, opts.includes), plan.Serving
+	}
+	// Before any secret is read: the runtime answers (a group's start asked
+	// it above), and each image built on this machine is here. Every document
+	// was read first, so one that does not hold is refused before the runtime
+	// is asked anything.
+	if !opts.dryRun {
+		if opts.group.name == "" && !preflightRuntime(u, rt) {
+			return 1
+		}
+		if !preflightImages(u, rt, startImages(plan, browser, opts)) {
+			return 1
+		}
 	}
 	userEnv, ok := resolveUserEnv(u, vars, opts.dryRun, serving, ownVars)
 	if !ok {
@@ -601,7 +603,7 @@ func refuseOtherStacks(u *UI, ss *StackSet, kb kbRoot, st *stack.Stack, plan *la
 		return false
 	}
 	if rec := localStack(ss, kb.key()); rec != nil && rec.KBRoot != kb.dir {
-		u.Fail("%s is running from %s (per %s), and a machine runs one copy of a knowledge base.", kb.ident.didWeb(), rec.KBRoot, statePath())
+		u.Refuse(api.ControlErrorCodeStackRecorded, "%s has a stack recorded from %s (per %s), and a machine runs one copy of a knowledge base.", kb.ident.didWeb(), rec.KBRoot, statePath())
 		fmt.Fprintln(os.Stderr, "  Stop that copy first:  xynolog stop --root "+rec.KBRoot)
 		return true
 	}
@@ -653,7 +655,8 @@ func refuseSharedBroker(u *UI, kb kbRoot, st *stack.Stack) bool {
 // block's ports status would ask are another knowledge base's to answer on.
 func runningFor(u *UI, kb kbRoot, rt string, plan *launchPlan) (func(role string) bool, bool) {
 	ss := LoadStackSet()
-	v, code := newStackView(u, localStack(ss, kb.key()), kb.key(), rt)
+	// rt answered the start's preflight; the view asks no other.
+	v, code := newStackView(u, localStack(ss, kb.key()), kb.key(), rt, nil)
 	if code != 0 {
 		return nil, false
 	}

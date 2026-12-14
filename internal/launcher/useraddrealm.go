@@ -17,6 +17,7 @@ import (
 
 	"github.com/xynolog/cli/internal/launcher/stack"
 	xynolog "github.com/xynolog/sdk/go"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // useraddOpts: what the flags mean once parsed. The launcher owns them
@@ -56,11 +57,11 @@ type useraddResult struct {
 // root under did, or a refusal that says which precondition failed. The sticky
 // config, exactly as `identity sync` resolves it — administering a realm the
 // operator does not actually start with would write to the wrong one.
-func resolveRealmAdmin(u *UI, root, did string) (realmAdmin, bool) {
+func resolveRealmAdmin(u *UI, root string, did api.KbDid) (realmAdmin, bool) {
 	// The identity an account acts under is named under the domain the stack
 	// was started with; without one, the gateway has no identity to run under
 	// either.
-	domain, ok := strings.CutPrefix(did, "did:web:")
+	domain, ok := strings.CutPrefix(did.String(), "did:web:")
 	if !ok || domain == "" {
 		u.Fail("The stack at %s was started with no did:web identity, so no account can be named under it.", root)
 		return realmAdmin{}, false
@@ -118,7 +119,7 @@ func resolveRealmAdmin(u *UI, root, did string) (realmAdmin, bool) {
 // useraddLocal: the account decisions, in the order the flags imply. The
 // issuer holds whether a person may sign in, so `--active`/`--inactive` are
 // written there and nowhere else; absent both, an update leaves that alone.
-func useraddLocal(u *UI, o useraddOpts, password, root, did string) (useraddResult, int) {
+func useraddLocal(u *UI, o useraddOpts, password, root string, did api.KbDid) (useraddResult, int) {
 	a, ok := resolveRealmAdmin(u, root, did)
 	if !ok {
 		return useraddResult{}, 1

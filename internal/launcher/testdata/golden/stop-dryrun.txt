@@ -19,24 +19,6 @@ container stop xynolog-example.github.io-test-kb-gateway
 container rm xynolog-example.github.io-test-kb-gateway
 container stop xynolog-example.github.io-test-kb-nats
 container rm xynolog-example.github.io-test-kb-nats
-docker stop xynolog-example.github.io-test-kb-weaver
-docker rm xynolog-example.github.io-test-kb-weaver
-docker stop xynolog-example.github.io-test-kb-smelter
-docker rm xynolog-example.github.io-test-kb-smelter
-docker stop xynolog-example.github.io-test-kb-dispatcher
-docker rm xynolog-example.github.io-test-kb-dispatcher
-docker stop xynolog-example.github.io-test-kb-librarian
-docker rm xynolog-example.github.io-test-kb-librarian
-docker stop xynolog-example.github.io-test-kb-archivist
-docker rm xynolog-example.github.io-test-kb-archivist
-docker stop xynolog-example.github.io-test-kb-qdrant
-docker rm xynolog-example.github.io-test-kb-qdrant
-docker stop xynolog-example.github.io-test-kb-neo4j
-docker rm xynolog-example.github.io-test-kb-neo4j
-docker stop xynolog-example.github.io-test-kb-gateway
-docker rm xynolog-example.github.io-test-kb-gateway
-docker stop xynolog-example.github.io-test-kb-nats
-docker rm xynolog-example.github.io-test-kb-nats
 podman stop xynolog-example.github.io-test-kb-weaver
 podman rm xynolog-example.github.io-test-kb-weaver
 podman stop xynolog-example.github.io-test-kb-smelter
@@ -55,72 +37,90 @@ podman stop xynolog-example.github.io-test-kb-gateway
 podman rm xynolog-example.github.io-test-kb-gateway
 podman stop xynolog-example.github.io-test-kb-nats
 podman rm xynolog-example.github.io-test-kb-nats
+docker stop xynolog-example.github.io-test-kb-weaver
+docker rm xynolog-example.github.io-test-kb-weaver
+docker stop xynolog-example.github.io-test-kb-smelter
+docker rm xynolog-example.github.io-test-kb-smelter
+docker stop xynolog-example.github.io-test-kb-dispatcher
+docker rm xynolog-example.github.io-test-kb-dispatcher
+docker stop xynolog-example.github.io-test-kb-librarian
+docker rm xynolog-example.github.io-test-kb-librarian
+docker stop xynolog-example.github.io-test-kb-archivist
+docker rm xynolog-example.github.io-test-kb-archivist
+docker stop xynolog-example.github.io-test-kb-qdrant
+docker rm xynolog-example.github.io-test-kb-qdrant
+docker stop xynolog-example.github.io-test-kb-neo4j
+docker rm xynolog-example.github.io-test-kb-neo4j
+docker stop xynolog-example.github.io-test-kb-gateway
+docker rm xynolog-example.github.io-test-kb-gateway
+docker stop xynolog-example.github.io-test-kb-nats
+docker rm xynolog-example.github.io-test-kb-nats
 # stop and remove each run instance under container labelled org.xynolog.run=example.github.io-test-kb
-# stop and remove each run instance under docker labelled org.xynolog.run=example.github.io-test-kb
 # stop and remove each run instance under podman labelled org.xynolog.run=example.github.io-test-kb
+# stop and remove each run instance under docker labelled org.xynolog.run=example.github.io-test-kb
 # remove staged configs: <temp-dir>/xynolog-config.example.github.io-test-kb.*
 # remove the run dirs runs left: <temp-dir>/xynolog-run.example.github.io-test-kb.*
 # stop the shared Worker:
 container stop xynolog-worker
 container rm xynolog-worker
-docker stop xynolog-worker
-docker rm xynolog-worker
 podman stop xynolog-worker
 podman rm xynolog-worker
+docker stop xynolog-worker
+docker rm xynolog-worker
 # stop the shared Keycloak:
 container stop xynolog-keycloak
 container rm xynolog-keycloak
-docker stop xynolog-keycloak
-docker rm xynolog-keycloak
 podman stop xynolog-keycloak
 podman rm xynolog-keycloak
+docker stop xynolog-keycloak
+docker rm xynolog-keycloak
 # stop the shared PostgreSQL:
 container stop xynolog-postgres
 container rm xynolog-postgres
-docker stop xynolog-postgres
-docker rm xynolog-postgres
 podman stop xynolog-postgres
 podman rm xynolog-postgres
+docker stop xynolog-postgres
+docker rm xynolog-postgres
 # stop the shared OTel collector:
 container stop xynolog-otel-collector
 container rm xynolog-otel-collector
-docker stop xynolog-otel-collector
-docker rm xynolog-otel-collector
 podman stop xynolog-otel-collector
 podman rm xynolog-otel-collector
+docker stop xynolog-otel-collector
+docker rm xynolog-otel-collector
 # stop the shared Prometheus:
 container stop xynolog-prometheus
 container rm xynolog-prometheus
-docker stop xynolog-prometheus
-docker rm xynolog-prometheus
 podman stop xynolog-prometheus
 podman rm xynolog-prometheus
+docker stop xynolog-prometheus
+docker rm xynolog-prometheus
 # stop the shared Jaeger:
 container stop xynolog-jaeger
 container rm xynolog-jaeger
-docker stop xynolog-jaeger
-docker rm xynolog-jaeger
 podman stop xynolog-jaeger
 podman rm xynolog-jaeger
+docker stop xynolog-jaeger
+docker rm xynolog-jaeger
 # stop the shared Ollama:
 container stop xynolog-ollama
 container rm xynolog-ollama
-docker stop xynolog-ollama
-docker rm xynolog-ollama
 podman stop xynolog-ollama
 podman rm xynolog-ollama
+docker stop xynolog-ollama
+docker rm xynolog-ollama
 # stop the shared Browser:
 container stop xynolog-browser
 container rm xynolog-browser
-docker stop xynolog-browser
-docker rm xynolog-browser
 podman stop xynolog-browser
 podman rm xynolog-browser
+docker stop xynolog-browser
+docker rm xynolog-browser
 # stop the shared Qdrant:
 container stop xynolog-qdrant
 container rm xynolog-qdrant
-docker stop xynolog-qdrant
-docker rm xynolog-qdrant
 podman stop xynolog-qdrant
 podman rm xynolog-qdrant
+docker stop xynolog-qdrant
+docker rm xynolog-qdrant
 # wait until the stack's ports are released; report any still-held holder

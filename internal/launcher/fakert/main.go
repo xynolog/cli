@@ -43,6 +43,17 @@
 //	                         `container system status` reports the apiserver down
 //	FAKERT_RUN_*, FAKERT_IMAGE_CMD  a run's instance, attached (runs.go)
 //
+// And by marker files in FAKERT_DIR, one runtime each:
+//
+//	refuses-<runtime>        its liveness probe fails, as do all its commands but its
+//	                         start (`container system start --disable-kernel-install`,
+//	                         `podman machine start`, `open <dir>/Docker.app`), which
+//	                         removes the marker
+//	hangs-<runtime>          every command of it hangs for a minute: a runtime that
+//	                         does not answer
+//	images-missing           images, one a line, that no runtime has: `image inspect
+//	                         <image>` and `podman image exists <image>` fail for them
+//
 // A detached `run -d ... -p A:B` spawns this binary in __serve mode listening
 // on every published host port: it answers the routes that container serves,
 // 404s the rest, and satisfies plain TCP dials — that is how health gates open
@@ -104,6 +115,8 @@ func main() {
 		opCmd(os.Args[1:])
 	case "gh":
 		ghCmd(os.Args[1:])
+	case "open":
+		openCmd(os.Args[1:])
 	case "container", "docker", "podman":
 		runtimeCmd(base, os.Args[1:])
 	default:
@@ -1282,6 +1295,19 @@ func runtimeCmd(base string, args []string) {
 	if len(args) == 0 {
 		os.Exit(64)
 	}
+	if marked("hangs-" + base) {
+		time.Sleep(time.Minute)
+		os.Exit(1)
+	}
+	if marked("refuses-" + base) {
+		switch base + " " + strings.Join(args, " ") {
+		case "container system start --disable-kernel-install", "podman machine start":
+			unmark("refuses-" + base)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "Error: %s is not running\n", base)
+		os.Exit(1)
+	}
 	// Daemon-down persona (Apple container 0.11.0 with the apiserver off):
 	// `container system status` names the condition and exits 1; every
 	// other command dies with an XPC connection error.
@@ -1339,6 +1365,13 @@ func runtimeCmd(base string, args []string) {
 		if len(args) >= 3 && args[1] == "pull" {
 			pull(args[len(args)-1])
 			return
+		}
+		if len(args) == 3 && (args[1] == "inspect" || base == "podman" && args[1] == "exists") && imageMissing(args[2]) {
+			fmt.Fprintf(os.Stderr, "Error: no such image: %s\n", args[2])
+			os.Exit(1)
+		}
+		if len(args) == 3 && (args[1] == "inspect" && base != "container" || base == "podman" && args[1] == "exists") {
+			return // the image is here; what the launcher asks of it is only that
 		}
 		if len(args) >= 3 && args[1] == "inspect" {
 			imageInspect(base, args)
@@ -1476,6 +1509,40 @@ func runtimeCmd(base string, args []string) {
 		fmt.Fprintf(os.Stderr, "fakert %s: unscripted subcommand %v\n", base, args)
 		os.Exit(64)
 	}
+}
+
+// marked: whether FAKERT_DIR holds the marker file name.
+// openCmd: macOS's open of an app. Docker Desktop's starts its daemon, so a
+// docker that refused answers from then on.
+func openCmd(args []string) {
+	if len(args) != 1 || !strings.HasSuffix(args[0], "/Docker.app") {
+		fmt.Fprintf(os.Stderr, "fakert: open opens Docker.app alone, not %q\n", args)
+		os.Exit(64)
+	}
+	unmark("refuses-docker")
+}
+
+// unmark removes the marker file name, as a runtime's start does.
+func unmark(name string) {
+	if err := os.Remove(filepath.Join(os.Getenv("FAKERT_DIR"), name)); err != nil {
+		fmt.Fprintln(os.Stderr, "fakert:", err)
+		os.Exit(1)
+	}
+}
+
+func marked(name string) bool {
+	dir := os.Getenv("FAKERT_DIR")
+	if dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, name))
+	return err == nil
+}
+
+// imageMissing: whether FAKERT_DIR/images-missing lists image.
+func imageMissing(image string) bool {
+	text, err := os.ReadFile(filepath.Join(os.Getenv("FAKERT_DIR"), "images-missing"))
+	return err == nil && slices.Contains(strings.Fields(string(text)), image)
 }
 
 func pull(image string) {

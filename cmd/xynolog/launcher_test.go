@@ -2081,7 +2081,7 @@ func TestStartNoRuntime(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("want exit 1, got %d", code)
 	}
-	mustContain(t, "stderr", stderr, "No container runtime found. Install Apple Container, Docker, or Podman.")
+	mustContain(t, "stderr", stderr, "No container runtime found. Install Apple container, Podman or Docker.")
 }
 
 func TestStartRuntimeValidation(t *testing.T) {
@@ -2934,16 +2934,16 @@ func TestTwoKnowledgeBasesRunSideBySide(t *testing.T) {
 	twin := asTheSystemNamesIt(t, mkKB(t))
 	s.kb = twin
 	argv, _, stderr = run("a second copy's start", 1, "start")
-	mustContain(t, "a second copy's start", stderr, testKBDid+" is running from "+first, "xynolog stop --root "+first)
+	mustContain(t, "a second copy's start", stderr, testKBDid+" has a stack recorded from "+first, "xynolog stop --root "+first)
 	mustNotContain(t, "a second copy's start", argv, "run -d")
 	// A stop of the twin clone, standing in it or naming it, is no stop of
 	// the copy that runs: that one is stopped from its own clone.
 	argv, _, stderr = run("a stop standing in the twin", 1, "stop")
-	mustContain(t, "a stop standing in the twin", stderr, "stack runs from "+first+", not "+twin, "xynolog stop --root "+first)
+	mustContain(t, "a stop standing in the twin", stderr, "stack is recorded from "+first+", not "+twin, "xynolog stop --root "+first)
 	mustNotContain(t, "a stop standing in the twin", argv, " stop ", " rm ")
 	s.cwd = t.TempDir()
 	argv, _, stderr = run("a stop naming the twin", 1, "stop", "--root", twin)
-	mustContain(t, "a stop naming the twin", stderr, "stack runs from "+first+", not "+twin)
+	mustContain(t, "a stop naming the twin", stderr, "stack is recorded from "+first+", not "+twin)
 	mustNotContain(t, "a stop naming the twin", argv, " stop ", " rm ")
 	// logs --root follows the stack it names, from anywhere.
 	argv, _, _ = run("logs naming the second", 0, "logs", "--root", other, "--service", "gateway")
@@ -4982,7 +4982,7 @@ func TestStopSweepsAllRuntimes(t *testing.T) {
 	}
 	checkGolden(t, "stop-all-runtimes.argv", s.argv(t))
 	mustContain(t, "stdout", stdout,
-		"Sweeping 9 container(s) across container, docker, podman",
+		"Sweeping 9 container(s) across container, podman, docker",
 		"container: none found",
 		"docker: none found",
 		"podman: none found",
@@ -5008,7 +5008,7 @@ func TestStopNoRuntime(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("want exit 1, got %d", code)
 	}
-	mustContain(t, "stderr", stderr, "No container runtime found. Install Apple Container, Docker, or Podman.")
+	mustContain(t, "stderr", stderr, "No container runtime found. Install Apple container, Podman or Docker.")
 }
 
 func TestStopDryRun(t *testing.T) {
@@ -5380,7 +5380,7 @@ func TestStatusNoRuntime(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("want exit 1, got %d", code)
 	}
-	mustContain(t, "stderr", stderr, "No container runtime found. Install Apple Container, Docker, or Podman.")
+	mustContain(t, "stderr", stderr, "No container runtime found. Install Apple container, Podman or Docker.")
 }
 
 // --- invocation log ---
@@ -8969,7 +8969,7 @@ func TestStartRefusesRecordedRuntimeMismatch(t *testing.T) {
 			t.Errorf("%v: want exit 1, got %d", args, code)
 		}
 		mustContain(t, "stderr", stderr,
-			"A recorded stack is running under docker",
+			"A stack of it is recorded under docker",
 			"Stop it first (xynolog stop), or start with --runtime docker.")
 	}
 }
@@ -9985,7 +9985,7 @@ func TestSettingsRefusesWhatAStartWould(t *testing.T) {
 		args  []string
 		wants []string
 	}{
-		{[]string{"settings", "runtime", "rocket"}, []string{"rocket", "container, docker, or podman"}},
+		{[]string{"settings", "runtime", "rocket"}, []string{"rocket", "container, podman, docker"}},
 		{[]string{"settings", "runtime", "docker"}, []string{"'docker' is not on PATH"}},
 		{[]string{"settings", "config", "nope"}, []string{"nope", "not found"}},
 		{[]string{"settings", "keycloak-port", "70000"}, []string{"70000", "1-65535"}},
@@ -11070,7 +11070,7 @@ func TestStopService(t *testing.T) {
 		t.Fatalf("want exit 0, got %d", code)
 	}
 	mustContain(t, "stdout", stdout,
-		"Sweeping 1 container(s) across container, docker, podman",
+		"Sweeping 1 container(s) across container, podman, docker",
 		"weaver stopped (staged configs left in place; rest of the stack untouched).")
 	if strings.Contains(stdout, "Xynolog stack stopped.") {
 		t.Error("--service printed the full-stack message")
@@ -12907,16 +12907,17 @@ func TestLogsDiscovery(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	// Discovery probes run in order; the eight follows launch concurrently, so
-	// assert the probe prefix exactly and the follow set order-independently.
+	// Discovery probes run in the launcher's order, Podman before Docker; the
+	// eight follows launch concurrently, so assert the probe prefix exactly
+	// and the follow set order-independently.
 	lines := strings.Split(strings.TrimRight(s.argv(t), "\n"), "\n")
-	if len(lines) != 10 {
-		t.Fatalf("want 10 invocations (2 probes + 8 follows), got %d:\n%s", len(lines), s.argv(t))
+	if len(lines) != 11 {
+		t.Fatalf("want 11 invocations (3 probes + 8 follows), got %d:\n%s", len(lines), s.argv(t))
 	}
-	if lines[0] != "container list" || lines[1] != "docker ps --format {{.Names}}" {
+	if lines[0] != "container list" || lines[1] != "podman ps --format {{.Names}}" || lines[2] != "docker ps --format {{.Names}}" {
 		t.Errorf("wrong discovery probes:\n%s", s.argv(t))
 	}
-	follows := append([]string{}, lines[2:]...)
+	follows := append([]string{}, lines[3:]...)
 	sort.Strings(follows)
 	want := []string{
 		"docker logs --follow xynolog-browser",
@@ -12949,7 +12950,7 @@ func TestLogsNoStack(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("want exit 1, got %d", code)
 	}
-	mustContain(t, "stderr", stderr, "No running Xynolog stack found in any runtime (container/docker/podman).")
+	mustContain(t, "stderr", stderr, "No Xynolog stack is recorded, and none runs under any runtime (container, podman, docker).")
 }
 
 func TestLogsRuntimeNotOnPath(t *testing.T) {
@@ -13721,9 +13722,9 @@ func TestForgetRefusesAmbiguityAndRunningStack(t *testing.T) {
 	}
 	_, stderr, code = s.run(t, "forget", s.kb)
 	if code != 1 {
-		t.Fatalf("forget of the running stack's root: want exit 1, got %d", code)
+		t.Fatalf("forget of the recorded stack's root: want exit 1, got %d", code)
 	}
-	mustContain(t, "running-stack refusal", stderr, "running stack", "xynolog stop")
+	mustContain(t, "recorded-stack refusal", stderr, "the root of a recorded stack", "xynolog stop")
 	b, _ := os.ReadFile(rootsPathFor(s.home))
 	mustContain(t, "row kept", string(b), inJSON(s.kb))
 }
@@ -13788,7 +13789,7 @@ func TestStatusFlagsCwdKBDifferentFromRunningStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, stderr, _ := s.run(t, "status") // cwd is s.kb — a KB, but not the stack's root
-	mustContain(t, "cwd mismatch", stdout+stderr, "cwd KB: "+s.kb, "no running stack's root")
+	mustContain(t, "cwd mismatch", stdout+stderr, "cwd KB: "+s.kb, "not the root of a recorded stack")
 	// The running stack is reported, though cwd is another KB's.
 	mustContain(t, "the running stack's clone", statusLine(t, stdout, "clone"), other)
 }

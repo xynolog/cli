@@ -30,7 +30,7 @@ func About(args []string) int {
 	fmt.Println("Xynolog's command-line tool for running and managing local Xynolog stacks.")
 	fmt.Println()
 
-	runtimes := "none found — install Apple container, Docker, or Podman"
+	runtimes := "none found — install Apple container, Podman or Docker"
 	if found := installedRuntimes(); len(found) > 0 {
 		runtimes = strings.Join(found, ", ") + " " + u.Dim("(detected on PATH)")
 	}
