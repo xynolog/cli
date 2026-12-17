@@ -196,9 +196,9 @@ var stateStores = map[string]stateStoreSpec{
 		projection: true,
 		owner:      "archivist",
 	},
-	// The gateway's and the Librarian's supervisors' events logs: supervise.sh
-	// keeps one at /xynolog-state/<name>-supervisor/events.log so a death
-	// record outlives the container. Each service mounts a store of its own
+	// The gateway's and the Librarian's supervisors' events logs: each
+	// supervisor keeps one at /xynolog-state/<name>-supervisor/events.log so a
+	// death record outlives the container. Each service mounts a store of its own
 	// at that path, because no store is mounted by two containers: under
 	// Apple container each is its own VM, and a second mounter of a host
 	// directory can read a file cut short.

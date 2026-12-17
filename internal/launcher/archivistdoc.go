@@ -29,8 +29,8 @@ const archivistDocumentTarget = "/etc/xynolog/archivist.json"
 const anchoredTextTarget = "/anchored-text"
 
 // stateHomeTarget: where the Archivist's state volume is mounted, and where
-// the gateway and the Librarian each mount a store of their own: supervise.sh
-// keeps a supervisor's events log under it. The Archivist's document names it.
+// the gateway and the Librarian each mount a store of their own: a service's
+// supervisor keeps its events log under it. The Archivist's document names it.
 const stateHomeTarget = "/xynolog-state"
 
 // archivistStaging: how far a deployed Archivist's staging may run behind the
