@@ -130,37 +130,24 @@ func TestExactlyOneContainerMountsTheKB(t *testing.T) {
 // the only mechanism that can be true on all three runtimes (Apple container
 // has no --restart at all). Supervision is a per-run opt-in (the launcher
 // passes XYNOLOG_SUPERVISE and boot.sh wraps the CMD), so this asserts the
-// image half — the shared supervisor on board, parameterized for the
-// archivist — against the files, never by running anything. The launcher
-// half is TestStartOptsEveryServiceIntoSupervision.
+// image half — the Rust supervisor on board where boot.sh runs it,
+// parameterized for the archivist — against the files, never by running
+// anything. What the supervisor does is held by images' own tests of it
+// (packages/rust/supervisor). The launcher half is
+// TestStartOptsEveryServiceIntoSupervision.
 func TestArchivistRunsUnderTheSupervisor(t *testing.T) {
 	df, err := os.ReadFile(serviceDockerfile(t, "archivist"))
 	if err != nil {
 		t.Fatalf("reading the archivist Dockerfile: %v", err)
 	}
 	for what, want := range map[string]string{
-		"the shared supervisor":              "shared/supervise.sh",
-		"the boot entrypoint that arms it":   "shared/boot.sh",
-		"the entry point, stated once (CMD)": "/usr/local/bin/xynolog-archivist",
-		"the supervisor's probe target":      "SUPERVISE_PROBE=http://localhost:24103/health",
+		"the supervisor, where boot.sh runs it": "COPY --from=supervisor /xynolog-supervisor /usr/local/bin/supervise",
+		"the boot entrypoint that arms it":      "shared/boot.sh",
+		"the entry point, stated once (CMD)":    "/usr/local/bin/xynolog-archivist",
+		"the supervisor's probe target":         "SUPERVISE_PROBE=http://localhost:24103/health",
 	} {
 		if !strings.Contains(string(df), want) {
 			t.Errorf("the archivist Dockerfile is missing %s (expected to find %q) — a crashed or hung Archivist stays down, and its absence looks like a frontend hang", what, want)
-		}
-	}
-	sup, err := os.ReadFile(harness.ImagesFile(t, "shared", "supervise.sh"))
-	if err != nil {
-		t.Fatalf("reading supervise.sh: %v", err)
-	}
-	s := string(sup)
-	for what, want := range map[string]string{
-		"a durable log on the state mount":     "/xynolog-state/",
-		"a TERM trap (xynolog stop wins)":      "trap",
-		"a rapid-failure cap (fail-fast boot)": "MAX_RAPID",
-		"the env-driven health self-probe":     "SUPERVISE_PROBE",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("supervise.sh is missing %s (expected to find %q)", what, want)
 		}
 	}
 }

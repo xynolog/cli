@@ -936,8 +936,8 @@ func gatewayArgs(key string, stage string, e exposure, clientSecret, jwt, img, m
 	a = append(a, e.publish("--publish", "gateway", port, port)...)
 	a = append(a, "--memory", mem,
 		"--volume", stage+"/"+gatewayDocumentFile+":"+gatewayDocumentTarget+":ro")
-	// The gateway writes nothing to disk; supervise.sh keeps its events log on
-	// its store so a death record outlives the container.
+	// The gateway writes nothing to disk; its supervisor keeps its events log
+	// on its store so a death record outlives the container.
 	a = append(a, state...)
 	a = append(a, userEnv...)
 	a = append(a, otel...)
