@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -187,6 +188,38 @@ spec:
 	}
 	if got := lines["missing-required /spec/worker/image"]; got != 7 {
 		t.Errorf("the missing image belongs in the worker, on line 7, and the refusal says %d: %+v", got, refusals)
+	}
+}
+
+// A refusal does not repeat the value it refuses, which may hold a password:
+// a graph's address with one in it, at a scheme Neo4jUri does not admit, is
+// refused at the address without it.
+func TestARefusalDoesNotRepeatTheValueRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.yaml")
+	document := documentOf(t, stackCase{
+		Base: "internal/launcher/testdata/kb/.xynolog/stack/index.yaml",
+		Patch: map[string]any{"spec": map[string]any{"graph": map[string]any{
+			"image":     nil,
+			"resources": nil,
+			"external": map[string]any{
+				"uri":      "neo4j://neo4j:secret@graph.example.com:7687",
+				"password": map[string]any{"fromEnv": "NEO4J_PASSWORD"},
+			},
+		}}},
+	})
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Read[api.KnowledgeIndex](path, "KnowledgeIndex")
+	var refused *Refused
+	if !errors.As(err, &refused) {
+		t.Fatalf("a graph at neo4j:// must be refused, and was: %v", err)
+	}
+	if !slices.ContainsFunc(refused.Refusals, func(r Refusal) bool { return r.At == "/spec/graph/external/uri" }) {
+		t.Errorf("not refused at /spec/graph/external/uri: %+v", refused.Refusals)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("the refusal repeats the address's password: %v", err)
 	}
 }
 
