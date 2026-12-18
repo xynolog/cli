@@ -80,3 +80,18 @@ func TestClassifyCodespaceState(t *testing.T) {
 }
 
 var errIsUnqueryable = errors.New("gh exploded")
+
+// An issuer a codespace advertises at a loopback address is this machine's,
+// to be forwarded, whether it names localhost, IPv4's loopback or IPv6's.
+func TestAnIssuerAtALoopbackAddressIsThisMachines(t *testing.T) {
+	for _, issuer := range []string{
+		"http://localhost:8080/realms/kb",
+		"http://127.0.0.1:8080/realms/kb",
+		"http://[::1]:8080/realms/kb",
+	} {
+		host, port, _, err := splitIssuer(issuer)
+		if err != nil || port != 8080 || !loopbackHost(host) {
+			t.Errorf("%s is read as %q port %d (%v), not this machine's issuer on 8080", issuer, host, port, err)
+		}
+	}
+}

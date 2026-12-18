@@ -269,6 +269,7 @@ func TestAnExternalGraphIsVerifiedWhereItsUriSays(t *testing.T) {
 		{"bolt://graph.example.com", "graph.example.com", 7687},
 		{"bolt+s://graph.example.com", "graph.example.com", 7687},
 		{"bolt+s://graph.example.com:7690", "graph.example.com", 7690},
+		{"bolt://[fd00::7]:7687", "fd00::7", 7687},
 		{"http://graph.example.com", "graph.example.com", 80},
 		{"http://graph.example.com:7474", "graph.example.com", 7474},
 		{"https://graph.example.com", "graph.example.com", 443},
