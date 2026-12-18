@@ -20,6 +20,8 @@ package launcher
 import (
 	"fmt"
 
+	"github.com/xynolog/sdk/go/api"
+
 	"github.com/xynolog/cli/internal/launcher/stack"
 )
 
@@ -94,13 +96,14 @@ func (p placement) archivist() (host string, port int) {
 	return p.addr, p.plan.servicePort("archivist")
 }
 
-// graphURI: where the graph database is.
-func (p placement) graphURI() string {
+// graphURI: where the graph database is. The Neo4j the launcher runs is
+// reached over Bolt.
+func (p placement) graphURI() api.Neo4jUri {
 	if external := p.st.KnowledgeIndex.Spec.Graph.External; external != nil {
 		return external.Uri
 	}
 	rp := p.plan.Roles["graph"]
-	return fmt.Sprintf("bolt://%s:%d", p.addr, p.exposure().containersPort("graph", rp.Port, descriptorFor("graph", rp.Driver).defaultPort))
+	return api.Neo4jUri(fmt.Sprintf("bolt://%s:%d", p.addr, p.exposure().containersPort("graph", rp.Port, descriptorFor("graph", rp.Driver).defaultPort)))
 }
 
 // vectors: where the vector index is.
@@ -137,7 +140,7 @@ func (p placement) placedLines() []string {
 		lines = append(lines, fmt.Sprintf("%s: %s", role, at))
 	}
 	if p.placed("graph") {
-		add("graph", p.graphURI())
+		add("graph", string(p.graphURI()))
 	}
 	if p.placed("vectors") {
 		host, port := p.vectors()

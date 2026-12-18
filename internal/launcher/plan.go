@@ -11,7 +11,9 @@ package launcher
 // documents, is refused here, naming the document and the field.
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"sort"
@@ -515,7 +517,7 @@ func (p *launchPlan) portNeeds(role string) []portNeed {
 }
 
 // AuxPorts: catalog-owned secondary ports for a role's selected driver
-// (Neo4j's 7474 browser — the config only declares bolt), where this start
+// (Neo4j's 7474 browser — the role's own port is Bolt's), where this start
 // publishes them.
 func (p *launchPlan) AuxPorts(role string) []portNeed {
 	var out []portNeed
@@ -536,6 +538,39 @@ func parseHostPort(s string) (host string, port int) {
 		}
 	}
 	return s, 0
+}
+
+// graphSchemePorts: for each scheme Protocol's Neo4jUri admits, the port a
+// client dials when the uri states none: the one Neo4j answers Bolt on, as
+// Neo4j's drivers take it, and HTTP's and HTTPS's own.
+// TestGraphSchemePortsAreNeo4jUrisSchemes holds its schemes to the pattern's.
+var graphSchemePorts = map[string]int{
+	"bolt":   descriptorFor("graph", "neo4j").defaultPort,
+	"bolt+s": descriptorFor("graph", "neo4j").defaultPort,
+	"http":   80,
+	"https":  443,
+}
+
+// externalGraphAt: where a graph somebody else runs listens, as its uri says:
+// the uri's host, and its port, else the one its scheme implies. A refusal
+// never repeats the uri, which may hold a password.
+func externalGraphAt(uri api.Neo4jUri) (host string, port int, err error) {
+	at, err := url.Parse(string(uri))
+	if err != nil || at.Hostname() == "" {
+		return "", 0, errors.New("names no host and port a client can dial")
+	}
+	port, known := graphSchemePorts[at.Scheme]
+	if !known {
+		return "", 0, fmt.Errorf("has the scheme %q, which picks no connection to a Neo4j", at.Scheme)
+	}
+	if stated := at.Port(); stated != "" {
+		n, err := strconv.ParseUint(stated, 10, 16)
+		if err != nil || n == 0 {
+			return "", 0, errors.New("names a port no client can dial")
+		}
+		port = int(n)
+	}
+	return at.Hostname(), port, nil
 }
 
 // externalBrokerAt: where a broker somebody else runs listens, from the
@@ -678,11 +713,11 @@ func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDoc
 		}
 		rp := rolePlan{Role: "graph", Driver: g.Type, Port: spec.defaultPort}
 		if g.External != nil {
-			host, port := parseHostPort(g.External.Uri)
-			if port != 0 {
-				rp.Port = port
+			host, port, err := externalGraphAt(g.External.Uri)
+			if err != nil {
+				return nil, planErr(files.KnowledgeIndex, "spec.graph.external.uri", "%v", err)
 			}
-			rp.Presence, rp.Address = presenceExternal, host
+			rp.Presence, rp.Address, rp.Port = presenceExternal, host, port
 		} else {
 			rp.Presence, rp.Image, rp.Memory = presenceLauncher, string(*g.Image), g.Resources.Limits.Memory
 			rp.Port = plan.hostPort("graph", spec.defaultPort)

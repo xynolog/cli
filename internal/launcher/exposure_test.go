@@ -260,7 +260,7 @@ func TestTheContainersDialTheirSideOfAPortAPersonDialsToo(t *testing.T) {
 	if got := apple.gatewayURL(); got != "http://"+bridge+":14000" {
 		t.Errorf("a container dials the gateway at %s, want its side, :14000", got)
 	}
-	if got := apple.graphURI(); got != "bolt://"+bridge+":17687" {
+	if got := string(apple.graphURI()); got != "bolt://"+bridge+":17687" {
 		t.Errorf("a container dials Neo4j at %s, want its side, :17687", got)
 	}
 	claimed := portNumbers(planPortChecks(plan, appleContainer))

@@ -127,7 +127,7 @@ func TestABlockPlacesEveryPortTheLauncherChooses(t *testing.T) {
 		}
 	}
 	p := placement{st: fixtureStack(t, "ollama-gemma"), plan: plan, rt: "container", addr: bridge}
-	if got := p.graphURI(); got != "bolt://"+bridge+":17697" {
+	if got := string(p.graphURI()); got != "bolt://"+bridge+":17697" {
 		t.Errorf("a container dials the graph at %s", got)
 	}
 	if host, port := p.archivist(); host != bridge || port != 24113 {

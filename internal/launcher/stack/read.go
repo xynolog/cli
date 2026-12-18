@@ -37,7 +37,8 @@ type Refusal struct {
 	Reason string
 	// Line: the line the value is on; for a field missing, its object's.
 	Line int
-	// Detail: what the schema says of it.
+	// Detail: what the schema says of it. It never repeats a string the
+	// document holds, which may be a password, as a Neo4jUri's user part is.
 	Detail string
 }
 
@@ -223,9 +224,13 @@ func refusalsOf(root *jsonschema.ValidationError, document *yaml.Node, instance 
 				add(location, "exactly-one", "gives both of the ways it can be given, and takes one")
 			}
 			return
-		case *kind.Const, *kind.Enum, *kind.Pattern, *kind.Minimum, *kind.Maximum, *kind.ExclusiveMinimum,
+		case *kind.Pattern:
+			add(location, "not-allowed", fmt.Sprintf("does not match the pattern %s", k.Want))
+		case *kind.Format:
+			add(location, "not-allowed", fmt.Sprintf("is not a valid %s", k.Want))
+		case *kind.Const, *kind.Enum, *kind.Minimum, *kind.Maximum, *kind.ExclusiveMinimum,
 			*kind.ExclusiveMaximum, *kind.MinLength, *kind.MaxLength, *kind.MinProperties, *kind.MaxProperties,
-			*kind.Not, *kind.Format, *kind.MultipleOf:
+			*kind.Not, *kind.MultipleOf:
 			add(location, "not-allowed", e.ErrorKind.LocalizedString(english))
 		}
 		for _, cause := range e.Causes {
