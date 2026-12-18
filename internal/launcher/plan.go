@@ -13,6 +13,7 @@ package launcher
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"reflect"
 	"slices"
@@ -527,17 +528,19 @@ func (p *launchPlan) AuxPorts(role string) []portNeed {
 	return out
 }
 
-// parseHostPort splits "scheme://host:port", "host:port", or bare "host".
+// parseHostPort splits "scheme://host:port", "host:port", or bare "host", an
+// IPv6 host bracketed where a port follows it. The host comes back bare, as
+// net.JoinHostPort takes it.
 func parseHostPort(s string) (host string, port int) {
 	if _, rest, ok := strings.Cut(s, "://"); ok {
 		s = rest
 	}
-	if i := strings.LastIndex(s, ":"); i >= 0 {
-		if p, err := strconv.Atoi(s[i+1:]); err == nil {
-			return s[:i], p
+	if h, p, err := net.SplitHostPort(s); err == nil {
+		if n, err := strconv.Atoi(p); err == nil {
+			return h, n
 		}
 	}
-	return s, 0
+	return strings.Trim(s, "[]"), 0
 }
 
 // graphSchemePorts: for each scheme Protocol's Neo4jUri admits, the port a

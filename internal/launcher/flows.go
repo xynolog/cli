@@ -8,7 +8,9 @@ package launcher
 
 import (
 	"fmt"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
@@ -719,7 +721,7 @@ func flowDepRole(x executor, role string, fc flowCtx, addr string) int {
 		}
 		x.record(role, "", "", providedExternal, externalEndpoint(role, rp), rp.Driver)
 	case presenceExternal:
-		x.note("%s: externally provided at %s:%d — verify reachability, launch nothing", role, rp.Address, rp.Port)
+		x.note("%s: externally provided at %s — verify reachability, launch nothing", role, net.JoinHostPort(rp.Address, strconv.Itoa(rp.Port)))
 		if !x.probeTCP(role, rp) {
 			return 1
 		}
@@ -756,10 +758,11 @@ func flowDepRole(x executor, role string, fc flowCtx, addr string) int {
 // (remoteProviderAddress). Port 443 is the real world; any other port is a
 // test or proxy endpoint, spoken plainly.
 func saasBase(host string, port int) string {
+	at := net.JoinHostPort(host, strconv.Itoa(port))
 	if port == 443 {
-		return "https://" + host
+		return "https://" + strings.TrimSuffix(at, ":443")
 	}
-	return fmt.Sprintf("http://%s:%d", host, port)
+	return "http://" + at
 }
 
 // envValue digs VAR=value out of the resolved user env.
@@ -778,8 +781,9 @@ func envValue(env []string, name string) string {
 // credential-free probe may read, so reachability is all this can honestly
 // assert, and that is a TCP dial.
 func externalEndpoint(role string, rp rolePlan) string {
-	dial := fmt.Sprintf("tcp:%s:%d", rp.Address, rp.Port)
-	probe := fmt.Sprintf("http://%s:%d%s", rp.Address, rp.Port, descriptorFor(role, rp.Driver).health.path)
+	at := net.JoinHostPort(rp.Address, strconv.Itoa(rp.Port))
+	dial := "tcp:" + at
+	probe := "http://" + at + descriptorFor(role, rp.Driver).health.path
 	switch role {
 	case "embedding", "inference":
 		// Only an Ollama answers Ollama's version endpoint; Voyage and
@@ -809,7 +813,7 @@ func flowInferenceRole(x executor, fc flowCtx, addr string) int {
 			// TCP dial proves nothing a job won't discover — the API key is
 			// the real gate. Recorded so status carries the honest row.
 			x.say(sayLog, "inference — %s is remote SaaS; nothing to launch", driverDisplay("inference", rp.Driver))
-			x.note("inference: remote SaaS (%s) at %s:%d — nothing to launch or probe", rp.Driver, rp.Address, rp.Port)
+			x.note("inference: remote SaaS (%s) at %s — nothing to launch or probe", rp.Driver, net.JoinHostPort(rp.Address, strconv.Itoa(rp.Port)))
 			x.record("inference", "", "", providedExternal, externalEndpoint("inference", rp), rp.Driver)
 			// One free GET while the key is in hand: /v1/models metadata,
 			// and — the actionable part — whether each configured model is
@@ -828,7 +832,7 @@ func flowInferenceRole(x executor, fc flowCtx, addr string) int {
 			}
 			return 0
 		}
-		x.note("inference: externally provided at %s:%d — verify reachability, launch nothing", rp.Address, rp.Port)
+		x.note("inference: externally provided at %s — verify reachability, launch nothing", net.JoinHostPort(rp.Address, strconv.Itoa(rp.Port)))
 		if !x.probeTCP("inference", rp) {
 			return 1
 		}
@@ -1181,8 +1185,9 @@ func flowService(x executor, fc flowCtx, m groupMember) int {
 	svc := m.role
 	if rp, nothing := nothingToLaunch(fc.plan, svc); nothing {
 		if rp.Presence == presenceExternal {
-			x.say(sayWarn, "%s is externally provided per %s (%s:%d); nothing to launch.", svc, roleDocument(fc.stack, svc), rp.Address, rp.Port)
-			x.note("%s: externally provided at %s:%d — verify reachability, launch nothing", svc, rp.Address, rp.Port)
+			at := net.JoinHostPort(rp.Address, strconv.Itoa(rp.Port))
+			x.say(sayWarn, "%s is externally provided per %s (%s); nothing to launch.", svc, roleDocument(fc.stack, svc), at)
+			x.note("%s: externally provided at %s — verify reachability, launch nothing", svc, at)
 			return 0
 		}
 		x.say(sayWarn, "%s is not referenced by the knowledge base's documents; nothing to launch.", svc)

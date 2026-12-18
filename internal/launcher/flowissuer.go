@@ -6,7 +6,6 @@ package launcher
 // the knowledge base's own realm in them.
 
 import (
-	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -221,7 +220,7 @@ func issuerServerEnv(fc flowCtx, e exposure, addr string) []string {
 		dbHost = addr
 	}
 	return []string{
-		fmt.Sprintf("KC_DB_URL=jdbc:postgresql://%s:%d/%s", dbHost, db.Port, db.Database),
+		"KC_DB_URL=jdbc:postgresql://" + net.JoinHostPort(dbHost, strconv.Itoa(db.Port)) + "/" + db.Database,
 		"KC_HOSTNAME=" + placementOf(fc, e).keycloakHostname(),
 	}
 }

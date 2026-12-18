@@ -7,6 +7,7 @@ package launcher
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -537,7 +538,7 @@ func showIssuerDocument(u *UI, kb kbRoot) []settingLine {
 		{fmt.Sprintf("http://localhost:%d", doc.spec.Port), "spec.port"},
 	}
 	if db.External != nil {
-		return append(lines, settingLine{fmt.Sprintf("%s:%d", db.External.Host, db.External.Port), "spec.database.external: a PostgreSQL somebody else runs"})
+		return append(lines, settingLine{net.JoinHostPort(db.External.Host, strconv.Itoa(db.External.Port)), "spec.database.external: a PostgreSQL somebody else runs"})
 	}
 	return append(lines,
 		settingLine{string(*db.Image), "spec.database.image"},
