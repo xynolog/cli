@@ -64,7 +64,7 @@ func TestADocumentsExternalIsSomebodyElsesDaemon(t *testing.T) {
 		want    string
 	}{
 		{"graph", "graph.internal", func(st *stack.Stack, _ *issuerDocument) { externalGraph(st) },
-			func(p placement) string { return p.graphURI() }, "bolt://graph.internal:7687"},
+			func(p placement) string { return string(p.graphURI()) }, "bolt://graph.internal:7687"},
 		{"vectors", "qdrant.internal", func(st *stack.Stack, _ *issuerDocument) {
 			v := &st.KnowledgeIndex.Spec.Vectors
 			v.Shared = nil

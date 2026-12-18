@@ -8,13 +8,17 @@ package launcher
 // changed as a document would state the change.
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/xynolog/sdk/go/api"
+	"github.com/xynolog/sdk/go/schematexts"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
 	"github.com/xynolog/cli/internal/launcher/stack"
@@ -248,6 +252,93 @@ func TestDerivePlanExternalDaemons(t *testing.T) {
 				t.Errorf("a message names %s as stated by %q, want %q", c.role, got, want)
 			}
 		})
+	}
+}
+
+// A graph somebody else runs is verified where its uri says: at the uri's
+// host, and at its port, or where it states none, at the one its scheme
+// implies: Bolt's for bolt:// and bolt+s://, HTTP's and HTTPS's for http://
+// and https://.
+func TestAnExternalGraphIsVerifiedWhereItsUriSays(t *testing.T) {
+	for _, c := range []struct {
+		uri  api.Neo4jUri
+		host string
+		port int
+	}{
+		{"bolt://graph.example.com:9999", "graph.example.com", 9999},
+		{"bolt://graph.example.com", "graph.example.com", 7687},
+		{"bolt+s://graph.example.com", "graph.example.com", 7687},
+		{"bolt+s://graph.example.com:7690", "graph.example.com", 7690},
+		{"http://graph.example.com", "graph.example.com", 80},
+		{"http://graph.example.com:7474", "graph.example.com", 7474},
+		{"https://graph.example.com", "graph.example.com", 443},
+		{"https://graph.example.com:7473/", "graph.example.com", 7473},
+		{"https://neo4j:secret@graph.example.com", "graph.example.com", 443},
+	} {
+		t.Run(string(c.uri), func(t *testing.T) {
+			st := fixtureStack(t, "anthropic")
+			asSomebodyElses(st, nil, "graph")
+			st.KnowledgeIndex.Spec.Graph.External.Uri = c.uri
+			checkRole(t, mustPlan(t, st), "graph", rolePlan{Presence: presenceExternal, Driver: "neo4j", Address: c.host, Port: c.port})
+		})
+	}
+}
+
+// A graph's uri that names no host and port to dial, or no connection to a
+// Neo4j, is refused at the member that states it, and the refusal does not
+// repeat it: a uri may hold a password.
+func TestAnExternalGraphsUriThatNamesNowhereToDialIsRefused(t *testing.T) {
+	for _, uri := range []api.Neo4jUri{
+		"bolt://neo4j:hunter2@:7687",
+		"bolt://neo4j:hunter2@graph.example.com:bolt",
+		"bolt://neo4j:hunter2@graph.example.com:76870",
+		"bolt://neo4j:hunter2@graph.example.com:0",
+		"neo4j://neo4j:hunter2@graph.example.com:7687",
+	} {
+		t.Run(string(uri), func(t *testing.T) {
+			st := fixtureStack(t, "anthropic")
+			asSomebodyElses(st, nil, "graph")
+			st.KnowledgeIndex.Spec.Graph.External.Uri = uri
+			_, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 0)
+			if err == nil {
+				t.Fatal("derivePlan accepted a graph it cannot dial")
+			}
+			if !strings.Contains(err.Error(), st.Files.KnowledgeIndex+": spec.graph.external.uri") {
+				t.Errorf("the refusal names no member: %v", err)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("the refusal repeats the uri's password: %v", err)
+			}
+		})
+	}
+}
+
+// graphSchemePorts names a port for each scheme Protocol's Neo4jUri admits,
+// and for no other: a scheme Protocol adds or takes away fails here until the
+// table follows.
+func TestGraphSchemePortsAreNeo4jUrisSchemes(t *testing.T) {
+	const id = "https://xynolog.org/protocol/Neo4jUri.json"
+	text, stated := schematexts.StackSchemas[id]
+	if !stated {
+		t.Fatalf("no stack schema is %s", id)
+	}
+	var schema struct {
+		Pattern string `json:"pattern"`
+	}
+	if err := json.Unmarshal([]byte(text), &schema); err != nil {
+		t.Fatal(err)
+	}
+	choice := regexp.MustCompile(`^\^\(([^()]+)\)://\\S\+\$$`).FindStringSubmatch(schema.Pattern)
+	if choice == nil {
+		t.Fatalf("Neo4jUri's pattern %s is no longer a choice of schemes before ://: read graphSchemePorts against it again", schema.Pattern)
+	}
+	var admitted []string
+	for _, scheme := range strings.Split(choice[1], "|") {
+		admitted = append(admitted, strings.ReplaceAll(scheme, `\+`, "+"))
+	}
+	slices.Sort(admitted)
+	if known := slices.Sorted(maps.Keys(graphSchemePorts)); !slices.Equal(known, admitted) {
+		t.Errorf("graphSchemePorts names %v, and Neo4jUri admits %v", known, admitted)
 	}
 }
 
