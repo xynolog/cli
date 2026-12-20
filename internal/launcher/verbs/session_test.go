@@ -150,6 +150,8 @@ type gatewayStub struct {
 	accepts func(token string) bool
 	// replies: request channel → the response its result carries.
 	replies map[bus.Channel]string
+	// documents: route → the JSON a read of it answers.
+	documents map[string]string
 
 	mu    sync.Mutex
 	shown []shown
@@ -163,10 +165,11 @@ type gatewayStub struct {
 func newGatewayStub(t *testing.T, accepts func(token string) bool) *gatewayStub {
 	t.Helper()
 	g := &gatewayStub{
-		accepts: accepts,
-		replies: map[bus.Channel]string{},
-		streams: map[string]chan string{},
-		done:    make(chan struct{}),
+		accepts:   accepts,
+		replies:   map[bus.Channel]string{},
+		documents: map[string]string{},
+		streams:   map[string]chan string{},
+		done:      make(chan struct{}),
 	}
 	g.Server = httptest.NewServer(http.HandlerFunc(g.serve))
 	// Cleanups run last first: the held streams end, then the server closes.
@@ -242,7 +245,14 @@ func (g *gatewayStub) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = io.WriteString(w, `{"subscribers":1}`)
 	default:
-		w.WriteHeader(http.StatusNotFound)
+		document, held := g.documents[r.URL.Path]
+		if !held {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, document)
 	}
 }
 

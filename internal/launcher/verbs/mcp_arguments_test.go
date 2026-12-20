@@ -10,6 +10,7 @@ package verbs
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -87,6 +88,62 @@ func TestMCPAListSendsTheOffsetStated(t *testing.T) {
 	}
 	for _, tool := range []map[string]any{{"offset": -1}, {"offset": 1.5}} {
 		refusedNaming(t, "browse_resources with an offset of "+jsonText(tool["offset"]), callTool(t, cs, "browse_resources", tool), "`offset`")
+	}
+}
+
+// browse_related asks for the page its caller states, states none where its
+// caller does not, and answers where the page stands among them all.
+func TestMCPARelationsPageIsTheOneStated(t *testing.T) {
+	cs, fake, gateway := mcpFixture(t)
+	gateway.documents["/resources/res-1/jsonld"] = `{"resource":{"@context":"https://schema.org/","@id":"res-1","name":"Cited","representations":[]},"annotations":[]}`
+	asked := bus.GatherReferencedByRequested.Request().Channel()
+	page := func(offset, limit int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"referencedBy":[{"id":"ann-9","resourceName":"Citing","target":{"source":"res-9","selector":{"exact":"as it says"}}}],"total":120,"offset":%d,"limit":%d}`, offset, limit))
+	}
+	for _, c := range []struct {
+		stated        map[string]any
+		offset, limit int
+	}{
+		{map[string]any{}, 0, 50},
+		{map[string]any{"offset": 100, "limit": 20}, 100, 20},
+	} {
+		fake.QueueReply(asked, page(c.offset, c.limit))
+		args := clone(c.stated)
+		args["resourceId"] = "res-1"
+		result := callTool(t, cs, "browse_related", args)
+		if result.IsError {
+			t.Fatalf("browse_related stating %v failed:\n%s", c.stated, said(result))
+		}
+
+		sent := requestsOf(fake, asked)
+		var payload map[string]any
+		if err := json.Unmarshal(sent[len(sent)-1].Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"offset", "limit"} {
+			want, stated := c.stated[name]
+			got, has := payload[name]
+			if has != stated || stated && got != float64(want.(int)) {
+				t.Errorf("stating %v, it sent %s", c.stated, sent[len(sent)-1].Payload)
+			}
+		}
+
+		answer := structured(t, result)
+		for name, want := range map[string]int{"total": 120, "offset": c.offset, "limit": c.limit} {
+			if answer[name] != float64(want) {
+				t.Errorf("stating %v, its answer's %s is %v, want %d", c.stated, name, answer[name], want)
+			}
+		}
+		if listed, isList := answer["referencedBy"].([]any); !isList || len(listed) != 1 {
+			t.Errorf("stating %v, its answer lists %v, want the page's one annotation", c.stated, answer["referencedBy"])
+		}
+	}
+	if sent := requestsOf(fake, asked); len(sent) != 2 {
+		t.Errorf("asked %d times, want once for each page", len(sent))
+	}
+
+	for _, limit := range []int{0, 101} {
+		refusedNaming(t, "browse_related with a limit of "+jsonText(limit), callTool(t, cs, "browse_related", map[string]any{"resourceId": "res-1", "limit": limit}), "`limit`")
 	}
 }
 
