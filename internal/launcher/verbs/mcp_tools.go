@@ -119,14 +119,19 @@ var mcpHandlers = map[string]mcpHandler{
 
 	"browse_related": handle(func(ctx context.Context, call mcpCall, args struct {
 		ResourceId api.ResourceId `json:"resourceId"`
+		Offset     *int           `json:"offset"`
+		Limit      *int           `json:"limit"`
 	}) (mcpAnswer, error) {
 		c := call.client()
 		graph, err := c.Browse.ResourceGraph(ctx, args.ResourceId)
 		if err != nil {
 			return mcpAnswer{}, err
 		}
-		referencedBy, err := c.Gather.ReferencedBy(args.ResourceId).Fresh(ctx)
-		return mcpAnswer{structured: map[string]any{"graph": graph, "referencedBy": referencedBy}}, err
+		page, err := c.Gather.ReferencedBy(args.ResourceId, &api.ReferencedByFilters{Offset: args.Offset, Limit: args.Limit}).Fresh(ctx)
+		return mcpAnswer{structured: map[string]any{
+			"graph": graph, "referencedBy": page.ReferencedBy,
+			"total": page.Total, "offset": page.Offset, "limit": page.Limit,
+		}}, err
 	}),
 
 	"mark_annotation": handle(func(ctx context.Context, call mcpCall, args struct {
