@@ -43,7 +43,7 @@ var allowedLauncherSurface = map[string]bool{
 	// `xynolog mcp`: the knowledge bases signed in to, one session for each held
 	// across calls, why one cannot be reached, and the version it names itself
 	// by to its client.
-	"SignedInKnowledgeBases": true, "Sessions": true, "NewSessions": true,
+	"SignedInKnowledgeBases": true, "KnowledgeBase": true, "Sessions": true, "NewSessions": true,
 	"NoSignIn": true, "UnknownKnowledgeBase": true, "CodespaceUnreachable": true, "NoGatewayRecorded": true,
 	"BuildVersion": true,
 	// The transport seam the tests drive.
