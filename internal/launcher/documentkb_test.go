@@ -56,8 +56,8 @@ func TestEveryDocumentThatNamesItsKBNamesTheGatewaysKB(t *testing.T) {
 	}
 	for _, domain := range []string{
 		fixtureDomain,
-		// A domain may hold punctuation, which every document carries as it is.
-		"example.github.io%3A8443:a,b=c",
+		// A domain may hold escapes, which every document carries as they are.
+		"example.github.io%3A8443:a%2Cb%3Dc",
 	} {
 		ident, err := yamlKBIdentity(projectFileYAML, []byte(strings.Replace(string(committed), fixtureDomain, domain, 1)))
 		if err != nil {

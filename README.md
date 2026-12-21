@@ -977,7 +977,7 @@ the other clients' form. What the server does that a verb does not:
   are read with. A refusal is the tool's error, which the model can act on, not
   a protocol error.
 - **A resource is named by its link**, as every client of a KB writes one:
-  `xynolog://example.org/my-kb/resources/<id>` for a resource of
+  `xyno:did:web:example.org:my-kb/resources/<id>` for a resource of
   `did:web:example.org:my-kb`, the form Protocol's
   `specs/src/identifiers/link-cases.json` states. A key is of this machine, so
   no link holds one. A read is of the KB whose recorded did:web the link names,

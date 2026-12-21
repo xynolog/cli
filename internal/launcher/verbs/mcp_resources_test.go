@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/api"
 	"github.com/xynolog/sdk/go/bus"
+	"github.com/xynolog/sdk/go/protocoldata"
 	"github.com/xynolog/sdk/go/xynologtest"
 )
 
@@ -92,8 +94,8 @@ func read(t *testing.T, cs *mcp.ClientSession, link string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, named, _ := strings.Cut(link, "://")
-	if len(result.Contents) != 1 || result.Contents[0].URI != "xynolog://"+named {
+	_, named, _ := strings.Cut(link, ":")
+	if len(result.Contents) != 1 || result.Contents[0].URI != "xyno:"+named {
 		t.Fatalf("%s was answered with %v", link, result.Contents)
 	}
 	return result.Contents[0].Text, nil
@@ -117,10 +119,11 @@ func listedLinks(t *testing.T, cs *mcp.ClientSession) ([]string, string) {
 
 func TestMCPAResourceIsReadByItsLink(t *testing.T) {
 	for did, link := range map[string]string{
-		"did:web:example.org:my-kb":        "xynolog://example.org/my-kb/resources/r1",
-		"did:web:example.org:group:deep":   "xynolog://example.org/group/deep/resources/r1",
-		"did:web:localhost%3A4000":         "xynolog://localhost%3A4000/resources/r1",
-		"did:web:example.org:resources:r0": "XYNOLOG://example.org/resources/r0/resources/r1",
+		"did:web:example.org:my-kb":        "xyno:did:web:example.org:my-kb/resources/r1",
+		"did:web:localhost%3A4000:demo":    "xyno:did:web:localhost%3A4000:demo/resources/r1",
+		"did:web:b%C3%BCcher.example":      "xyno:did:web:b%C3%BCcher.example/resources/r1",
+		"did:web:Example.ORG:KB":           "xyno:did:web:Example.ORG:KB/resources/r1",
+		"did:web:example.org:resources:r0": "XYNO:did:web:example.org:resources:r0/resources/r1",
 	} {
 		cs, _ := linkedFixture(t, strings.TrimPrefix(did, "did:web:"), localOf(did))
 		if text, err := read(t, cs, link); err != nil || text != "the text" {
@@ -131,7 +134,7 @@ func TestMCPAResourceIsReadByItsLink(t *testing.T) {
 
 func TestMCPAResourceIsListedAndNamedByItsLink(t *testing.T) {
 	cs, _ := linkedFixture(t, "example.org:my-kb", localOf("did:web:example.org:my-kb"))
-	const link = "xynolog://example.org/my-kb/resources/r1"
+	const link = "xyno:did:web:example.org:my-kb/resources/r1"
 	if links, stderr := listedLinks(t, cs); len(links) != 1 || links[0] != link {
 		t.Errorf("listed %v, want %s alone:\n%s", links, link, stderr)
 	}
@@ -152,7 +155,7 @@ func linksOf(result *mcp.CallToolResult) []string {
 }
 
 func TestMCPALinkTwoSignedInCopiesShareIsRefusedNamingBoth(t *testing.T) {
-	const did, link = "did:web:example.org:my-kb", "xynolog://example.org/my-kb/resources/r1"
+	const did, link = "did:web:example.org:my-kb", "xyno:did:web:example.org:my-kb/resources/r1"
 	local, codespace := localOf(did), codespaceOf(t, "o/n", did)
 	cs, fake := linkedFixture(t, "example.org:my-kb", local, codespace)
 	_, err := read(t, cs, link)
@@ -180,7 +183,7 @@ func TestMCPACopyNobodySignedInToMakesALinkNoLessPlain(t *testing.T) {
 	local := localOf(did)
 	cs, _ := linkedFixture(t, "example.org:my-kb", local)
 	recordStacks(t, local, codespaceOf(t, "o/n", did))
-	if text, err := read(t, cs, "xynolog://example.org/my-kb/resources/r1"); err != nil || text != "the text" {
+	if text, err := read(t, cs, "xyno:did:web:example.org:my-kb/resources/r1"); err != nil || text != "the text" {
 		t.Errorf("read as %q, %v", text, err)
 	}
 }
@@ -200,18 +203,76 @@ func TestMCPAKnowledgeBaseWithNoRecordedDidHasNoLinks(t *testing.T) {
 
 func TestMCPALinkToAKnowledgeBaseNotSignedInToIsRefusedNamingIt(t *testing.T) {
 	cs, fake := linkedFixture(t, "example.org:my-kb", localOf("did:web:example.org:my-kb"))
-	for link, did := range map[string]string{
-		"xynolog://example.org/other/resources/r1": "did:web:example.org:other",
-		// The form this server wrote before: another knowledge base's, read as
-		// every link is.
-		"xynolog://kb/local%3Aexample.org-my-kb/resources/r1": "did:web:kb:local%3Aexample.org-my-kb",
-	} {
-		if _, err := read(t, cs, link); err == nil || !strings.Contains(err.Error(), did) || !strings.Contains(err.Error(), "knowledge_bases") {
-			t.Errorf("%s was not refused naming %s: %v", link, did, err)
-		}
+	const did = "did:web:example.org:other"
+	if _, err := read(t, cs, "xyno:"+did+"/resources/r1"); err == nil || !strings.Contains(err.Error(), did) || !strings.Contains(err.Error(), "knowledge_bases") {
+		t.Errorf("a link was not refused naming %s: %v", did, err)
 	}
 	if sent := fake.RequestLog(); len(sent) != 0 {
 		t.Errorf("a refused link sent %d requests", len(sent))
+	}
+}
+
+// Protocol's identifiers/link-cases.json, as this server reads and writes a
+// link: a resource's is read and written, and every other text is none, a
+// knowledge base's own link and an annotation's among them.
+func TestMCPLinkCases(t *testing.T) {
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "identifiers", "link-cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table protocoldata.IdentifiersLinkCases
+	if err := json.Unmarshal(text, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Links) == 0 || len(table.Spellings) == 0 || len(table.Refused) == 0 {
+		t.Fatalf("the table holds %d links, %d spellings and %d texts refused", len(table.Links), len(table.Spellings), len(table.Refused))
+	}
+	reads := func(why, link, knowledgeBase string, resourceID, annotationID *string) {
+		did, resource, ok := readResourceLink(lowerScheme(link))
+		if isResource := resourceID != nil && annotationID == nil; ok != isResource {
+			t.Errorf("%s: %s is a resource's link: %t, read as one: %t", why, link, isResource, ok)
+		} else if ok && (did.String() != knowledgeBase || resource.String() != *resourceID) {
+			t.Errorf("%s: %s read as %s of %s", why, link, resource, did)
+		}
+	}
+	for _, row := range table.Links {
+		reads(row.Why, row.Link, row.KnowledgeBase, row.ResourceId, row.AnnotationId)
+		if row.ResourceId == nil || row.AnnotationId != nil {
+			continue
+		}
+		resource, err := api.ParseResourceId(*row.ResourceId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if written := resourceLink(kbDid(row.KnowledgeBase), resource); written != row.Link {
+			t.Errorf("%s: wrote %s, want %s", row.Why, written, row.Link)
+		}
+	}
+	for _, row := range table.Spellings {
+		reads(row.Why, row.Spelling, row.KnowledgeBase, row.ResourceId, row.AnnotationId)
+	}
+	for _, row := range table.Refused {
+		if did, resource, ok := readResourceLink(lowerScheme(row.Link)); ok {
+			t.Errorf("%s: %q read as %s of %s", row.Why, row.Link, resource, did)
+		}
+	}
+}
+
+// A link has one spelling, but for its scheme's case, and names a resource
+// alone. What is none is refused as no resource, and reaches no knowledge base.
+func TestMCPATextThatIsNoResourcesLinkIsRefused(t *testing.T) {
+	cs, fake := linkedFixture(t, "example.org:my-kb", localOf("did:web:example.org:my-kb"))
+	const kb = "xyno:did:web:example.org:my-kb"
+	for _, text := range []string{
+		"xyno://example.org/my-kb/resources/r1", "xyno:did:web:example.org:%6Dy-kb/resources/r1", kb, kb + "/resources/r1/annotations/a1",
+		kb + "/resources/__system__", kb + "/resources/r%31", kb + "/resources/r1?", kb + "/resources/r1#a1", kb + "/resources/r1\n",
+	} {
+		if got, err := read(t, cs, text); err == nil {
+			t.Errorf("%q was read as %q", text, got)
+		}
+	}
+	if sent := fake.RequestLog(); len(sent) != 0 {
+		t.Errorf("texts that are no link sent %d requests", len(sent))
 	}
 }
 
@@ -219,7 +280,7 @@ func TestMCPALinkToAKnowledgeBaseNotSignedInToIsRefusedNamingIt(t *testing.T) {
 // again with another, so what is reached says which knowledge base it is.
 func TestMCPALinkWhoseKnowledgeBaseIsNowAnotherIsRefused(t *testing.T) {
 	cs, fake := linkedFixture(t, "example.org:another", localOf("did:web:example.org:my-kb"))
-	_, err := read(t, cs, "xynolog://example.org/my-kb/resources/r1")
+	_, err := read(t, cs, "xyno:did:web:example.org:my-kb/resources/r1")
 	for _, want := range []string{"did:web:example.org:my-kb", "did:web:example.org:another"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("a link whose knowledge base is now another was not refused naming %s: %v", want, err)

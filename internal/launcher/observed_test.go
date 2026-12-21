@@ -6,10 +6,10 @@ import (
 )
 
 // The two knowledge bases sampleReadout holds, by their DIDs. A DID may hold
-// punctuation (`%`, `,`, `=`) and is read as it is.
+// escapes and is read as it is.
 const (
 	kbA = "did:web:example.github.io:test-kb"
-	kbB = "did:web:example.github.io%3A8443:a,b=c"
+	kbB = "did:web:example.github.io%3A8443:a%2Cb%3Dc"
 )
 
 // A slice of the collector's readout (localhost:24110) where two knowledge
@@ -22,29 +22,29 @@ const (
 // on a mark job only), with `xynolog_kb` on each point.
 const sampleReadout = `# HELP xynolog_job_queue_size Job queue size by status
 # TYPE xynolog_job_queue_size gauge
-xynolog_job_queue_size{job="xynolog-dispatcher",job_status="cancelled",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-dispatcher",service_version="0.6.13"} 0
+xynolog_job_queue_size{job="xynolog-dispatcher",job_status="cancelled",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-dispatcher",service_version="0.6.13"} 0
 xynolog_job_queue_size{job="xynolog-dispatcher",job_status="cancelled",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-dispatcher",service_version="0.6.13"} 5
-xynolog_job_queue_size{job="xynolog-dispatcher",job_status="complete",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-dispatcher",service_version="0.6.13"} 40
+xynolog_job_queue_size{job="xynolog-dispatcher",job_status="complete",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-dispatcher",service_version="0.6.13"} 40
 xynolog_job_queue_size{job="xynolog-dispatcher",job_status="complete",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-dispatcher",service_version="0.6.13"} 133
-xynolog_job_queue_size{job="xynolog-dispatcher",job_status="failed",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-dispatcher",service_version="0.6.13"} 0
+xynolog_job_queue_size{job="xynolog-dispatcher",job_status="failed",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-dispatcher",service_version="0.6.13"} 0
 xynolog_job_queue_size{job="xynolog-dispatcher",job_status="failed",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-dispatcher",service_version="0.6.13"} 1
-xynolog_job_queue_size{job="xynolog-dispatcher",job_status="pending",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-dispatcher",service_version="0.6.13"} 9
+xynolog_job_queue_size{job="xynolog-dispatcher",job_status="pending",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-dispatcher",service_version="0.6.13"} 9
 xynolog_job_queue_size{job="xynolog-dispatcher",job_status="pending",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-dispatcher",service_version="0.6.13"} 3
-xynolog_job_queue_size{job="xynolog-dispatcher",job_status="running",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-dispatcher",service_version="0.6.13"} 1
+xynolog_job_queue_size{job="xynolog-dispatcher",job_status="running",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-dispatcher",service_version="0.6.13"} 1
 xynolog_job_queue_size{job="xynolog-dispatcher",job_status="running",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-dispatcher",service_version="0.6.13"} 2
 # HELP xynolog_bus_correlation_size Correlation registry occupancy
 # TYPE xynolog_bus_correlation_size gauge
-xynolog_bus_correlation_size{correlation_kind="claims",job="xynolog-gateway",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-gateway",service_version="0.6.13"} 1
+xynolog_bus_correlation_size{correlation_kind="claims",job="xynolog-gateway",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-gateway",service_version="0.6.13"} 1
 xynolog_bus_correlation_size{correlation_kind="claims",job="xynolog-gateway",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-gateway",service_version="0.6.13"} 7
-xynolog_bus_correlation_size{correlation_kind="claims_max",job="xynolog-gateway",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-gateway",service_version="0.6.13"} 512
+xynolog_bus_correlation_size{correlation_kind="claims_max",job="xynolog-gateway",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-gateway",service_version="0.6.13"} 512
 xynolog_bus_correlation_size{correlation_kind="claims_max",job="xynolog-gateway",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-gateway",service_version="0.6.13"} 4096
 # HELP xynolog_job_outcome_total Job outcomes
 # TYPE xynolog_job_outcome_total counter
-xynolog_job_outcome_total{job="xynolog-worker",job_outcome="completed",job_type="yield",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-worker",service_version="0.6.13"} 6
+xynolog_job_outcome_total{job="xynolog-worker",job_outcome="completed",job_type="yield",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-worker",service_version="0.6.13"} 6
 xynolog_job_outcome_total{job="xynolog-worker",job_outcome="completed",job_type="yield",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-worker",service_version="0.6.13"} 4
 xynolog_job_outcome_total{job="xynolog-worker",job_motivation="highlighting",job_outcome="completed",job_type="mark",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-worker",service_version="0.6.13"} 5
 xynolog_job_outcome_total{job="xynolog-worker",job_motivation="tagging",job_outcome="completed",job_type="mark",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-worker",service_version="0.6.13"} 1
-xynolog_job_outcome_total{job="xynolog-worker",job_outcome="failed",job_type="yield",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a,b=c",service_name="xynolog-worker",service_version="0.6.13"} 1
+xynolog_job_outcome_total{job="xynolog-worker",job_outcome="failed",job_type="yield",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io%3A8443:a%2Cb%3Dc",service_name="xynolog-worker",service_version="0.6.13"} 1
 xynolog_job_outcome_total{job="xynolog-worker",job_outcome="failed",job_type="yield",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-worker",service_version="0.6.13"} 2
 xynolog_job_outcome_total{job="xynolog-worker",job_motivation="linking",job_outcome="failed",job_type="mark",otel_scope_name="xynolog",otel_scope_schema_url="",otel_scope_version="",xynolog_kb="did:web:example.github.io:test-kb",service_name="xynolog-worker",service_version="0.6.13"} 1
 `

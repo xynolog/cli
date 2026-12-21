@@ -1,8 +1,8 @@
 package verbs
 
 // mcp_resources.go — a knowledge base's resources, as MCP resources. Each is
-// named by its link, xynolog://<the knowledge base's did:web domain, each `:`
-// a `/`>/resources/<id>, as every client that links to one writes it
+// named by its link, xyno:<the knowledge base's did:web>/resources/<id>, as
+// every client that links to one writes it
 // (protocol/specs/src/identifiers/link-cases.json): a knowledge base's key is
 // of this machine, and a link is not. It is read through
 // browse.resourceContent, and listed through browse.resources: the first page
@@ -13,9 +13,7 @@ package verbs
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -28,56 +26,51 @@ import (
 )
 
 const (
-	linkScheme    = "xynolog"
+	linkScheme    = "xyno:"
 	linkResources = "/resources/"
 	// mcpResourceTemplate takes every link to a resource, and more: it finds
 	// the handler, and readResourceLink reads the link.
-	mcpResourceTemplate = linkScheme + "://{+knowledgeBase}" + linkResources + "{resourceId}"
+	mcpResourceTemplate = linkScheme + "{+knowledgeBase}" + linkResources + "{resourceId}"
+	// systemResource is the resource id that names no resource, and no link
+	// holds: a knowledge base's own events are filed under it.
+	systemResource = "__system__"
 )
 
-// didWebPart is a part of a did:web's domain, which `:` separates.
-var didWebPart = regexp.MustCompile(`^(?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+$`)
-
-// linkTo is the link to the knowledge base did, which every link to a resource
-// of it begins with; false when no link names it: no did was recorded, or it
-// holds what no did:web does, a part that is a step of a path (`..`) among it.
-func linkTo(did api.KbDid) (string, bool) {
-	domain := strings.Split(strings.TrimPrefix(did.String(), "did:web:"), ":")
-	for _, part := range domain {
-		name, err := url.PathUnescape(part)
-		if !didWebPart.MatchString(part) || err != nil || name == "." || name == ".." {
-			return "", false
-		}
-	}
-	return linkScheme + "://" + strings.Join(domain, "/"), true
+// resourceLink is the link to a resource of the knowledge base did.
+func resourceLink(did api.KbDid, resource api.ResourceId) string {
+	return linkScheme + did.String() + linkResources + resource.String()
 }
 
-// resourceLink is the link to a resource of the knowledge base did; false
-// when no link names that knowledge base.
-func resourceLink(did api.KbDid, resource api.ResourceId) (string, bool) {
-	kb, ok := linkTo(did)
-	return kb + linkResources + resource.String(), ok
+// lowerScheme is uri with its scheme in lower case, as a link is written: a
+// link's scheme may be in any case.
+func lowerScheme(uri string) string {
+	scheme, named, isURI := strings.Cut(uri, ":")
+	if !isURI {
+		return uri
+	}
+	return strings.ToLower(scheme) + ":" + named
 }
 
 // readResourceLink is the resource link names, and the knowledge base it is
-// of; false when link is none to a resource. It is read from its end, and only
-// as it is written, but for its scheme, which may be in any case. It is read as
-// text: net/url refuses a host with a port as did:web writes one.
+// of; false when link, its scheme in lower case, is none to a resource. The
+// first `/` ends the knowledge base's did, which holds none. link is read as
+// text: net/url takes some texts that are no link, and respells them.
 func readResourceLink(link string) (did api.KbDid, resource api.ResourceId, ok bool) {
-	scheme, named, _ := strings.Cut(link, "://")
-	at := strings.LastIndex(named, linkResources)
-	if !strings.EqualFold(scheme, linkScheme) || at < 0 {
+	named, isLink := strings.CutPrefix(link, linkScheme)
+	end := strings.Index(named, "/")
+	if !isLink || end < 0 {
 		return did, resource, false
 	}
-	did, err := xynolog.KbDid(strings.ReplaceAll(named[:at], "/", ":"))
+	did, err := api.ParseKbDid(named[:end])
 	if err != nil {
 		return did, resource, false
 	}
-	if resource, err = api.ParseResourceId(named[at+len(linkResources):]); err != nil {
+	id, isResource := strings.CutPrefix(named[end:], linkResources)
+	if !isResource || id == systemResource {
 		return did, resource, false
 	}
-	written, ok := resourceLink(did, resource)
-	return did, resource, ok && written == linkScheme+"://"+named
+	resource, err = api.ParseResourceId(id)
+	return did, resource, err == nil
 }
 
 // signedInCopies is the keys of the knowledge bases of known whose recorded
@@ -118,8 +111,8 @@ func severalCopies(did api.KbDid, keys []string) string {
 // unlinked is why no link names a resource of kb, one of known; "" when one
 // does.
 func unlinked(known []launcher.KnowledgeBase, kb launcher.KnowledgeBase) string {
-	if _, ok := linkTo(kb.Did); !ok {
-		return "no did:web a link can name it by is recorded for it"
+	if kb.Did.IsZero() {
+		return "no did:web is recorded for it, and a link names a knowledge base by its did:web"
 	}
 	if copies := signedInCopies(known, kb.Did); len(copies) > 1 {
 		return severalCopies(kb.Did, copies)
@@ -137,21 +130,17 @@ func mediaTypeOf(descriptor api.ResourceDescriptor) string {
 }
 
 // answerLinks is the link a tool's answer gives to a resource of the knowledge
-// base kb, by the did:web recorded for it now: none when no link names it.
+// base kb, by the did:web recorded for it now: none when none is.
 func answerLinks(kb string, descriptor api.ResourceDescriptor) ([]*mcp.ResourceLink, error) {
 	known, err := launcher.SignedInKnowledgeBases()
 	if err != nil {
 		return nil, err
 	}
 	at := slices.IndexFunc(known, func(of launcher.KnowledgeBase) bool { return of.Key == kb })
-	if at < 0 {
+	if at < 0 || known[at].Did.IsZero() {
 		return nil, nil
 	}
-	link, ok := resourceLink(known[at].Did, descriptor.Id)
-	if !ok {
-		return nil, nil
-	}
-	return []*mcp.ResourceLink{{URI: link, Name: descriptor.Name, MIMEType: mediaTypeOf(descriptor)}}, nil
+	return []*mcp.ResourceLink{{URI: resourceLink(known[at].Did, descriptor.Id), Name: descriptor.Name, MIMEType: mediaTypeOf(descriptor)}}, nil
 }
 
 func addMCPResources(server *mcp.Server, sessions *launcher.Sessions) {
@@ -159,7 +148,7 @@ func addMCPResources(server *mcp.Server, sessions *launcher.Sessions) {
 		URITemplate: mcpResourceTemplate,
 		Name:        "resource",
 		Title:       "A knowledge base's resource",
-		Description: "A resource of a knowledge base this machine is signed in to: the knowledge base is its did:web's domain, with each `:` written `/`.",
+		Description: "A resource of a knowledge base this machine is signed in to: the knowledge base is its did:web, whole.",
 	}, func(ctx context.Context, request *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return readMCPResource(ctx, sessions, request.Params.URI)
 	})
@@ -171,9 +160,7 @@ func addMCPResources(server *mcp.Server, sessions *launcher.Sessions) {
 			case *mcp.ReadResourceRequest:
 				// The template is matched as text, and a link's scheme may be
 				// in any case.
-				if scheme, named, isURI := strings.Cut(request.Params.URI, "://"); isURI {
-					request.Params.URI = strings.ToLower(scheme) + "://" + named
-				}
+				request.Params.URI = lowerScheme(request.Params.URI)
 			}
 			return next(ctx, method, request)
 		}
@@ -244,8 +231,7 @@ func listMCPResources(ctx context.Context, sessions *launcher.Sessions) (*mcp.Li
 			continue
 		}
 		for _, descriptor := range page.Resources {
-			link, _ := resourceLink(kb.Did, descriptor.Id)
-			listed.Resources = append(listed.Resources, &mcp.Resource{URI: link, Name: descriptor.Name, MIMEType: mediaTypeOf(descriptor)})
+			listed.Resources = append(listed.Resources, &mcp.Resource{URI: resourceLink(kb.Did, descriptor.Id), Name: descriptor.Name, MIMEType: mediaTypeOf(descriptor)})
 		}
 	}
 	return listed, nil
