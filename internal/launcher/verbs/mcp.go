@@ -307,10 +307,13 @@ func chosenKb(args json.RawMessage) (string, error) {
 	}
 	keys := make([]string, len(known))
 	for i, kb := range known {
-		keys[i] = "`" + kb.Key + "`"
+		keys[i] = kb.Key
 	}
-	return "", &mcpRefusal{"`kb` is required: this machine is signed in to " + strings.Join(keys, ", ") + ", and the call names none of them."}
+	return "", &mcpRefusal{"`kb` is required: this machine is signed in to " + quotedKeys(keys) + ", and the call names none of them."}
 }
+
+// quotedKeys is keys as a refusal names them.
+func quotedKeys(keys []string) string { return "`" + strings.Join(keys, "`, `") + "`" }
 
 // mcpSession is the session of the knowledge base key names, or why there
 // is none, with the command that puts that right.

@@ -12,8 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	launcher "github.com/xynolog/cli/internal/launcher"
 
 	"github.com/xynolog/sdk/go/api"
@@ -80,7 +78,8 @@ var mcpHandlers = map[string]mcpHandler{
 			}
 			answer["text"] = text
 		}
-		return mcpAnswer{structured: answer, links: []*mcp.ResourceLink{resourceLink(call.kb, descriptor)}}, nil
+		links, err := answerLinks(call.kb, descriptor)
+		return mcpAnswer{structured: answer, links: links}, err
 	}),
 
 	"browse_annotations": handle(func(ctx context.Context, call mcpCall, args struct {

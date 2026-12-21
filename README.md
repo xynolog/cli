@@ -976,6 +976,15 @@ the other clients' form. What the server does that a verb does not:
   validates its own call with the JSON Schema library the launcher's documents
   are read with. A refusal is the tool's error, which the model can act on, not
   a protocol error.
+- **A resource is named by its link**, as every client of a KB writes one:
+  `xyno:did:web:example.org:my-kb/resources/<id>` for a resource of
+  `did:web:example.org:my-kb`, the form Protocol's
+  `specs/src/identifiers/link-cases.json` states. A key is of this machine, so
+  no link holds one. A read is of the KB whose recorded did:web the link names,
+  and asks it for its domain first: a codespace can be made again with another.
+  Where two copies of one KB are signed in to, a link to it is refused, naming
+  both, and neither's resources are listed. A KB with no recorded did:web has no
+  links. A tool's `kb` reaches any of them.
 - **A delegated job** (`mark_delegate`, `yield_generate`) is followed on the
   job channels the session's stream carries, its progress sent as
   notifications when the client gave a progress token; a cancelled call
