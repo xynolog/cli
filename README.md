@@ -43,13 +43,13 @@ dependency.
 Or download and unpack the archive for your OS and CPU architecture from
 the [GitHub Releases](https://github.com/xynolog/cli/releases).
 Releases are named for the year and month they come out in, `vYY.M.N`
-(`v26.11.0` is the first of November 2026), and cover macOS, Linux and
+(`v26.12.0` is the first of December 2026), and cover macOS, Linux and
 Windows, arm64 and amd64, with Linux `.deb` and `.rpm` packages.
 `checksums.txt` lists their digests, and each is attested to the workflow that
 built it:
 
 ```sh
-gh attestation verify xynolog_26.11.0_darwin_arm64.tar.gz --repo xynolog/cli
+gh attestation verify xynolog_26.12.0_darwin_arm64.tar.gz --repo xynolog/cli
 ```
 
 Windows archives hold `xynolog.exe`. The binary is static: no language
@@ -697,8 +697,8 @@ xynolog stop
 - **The images are the documents'**: each service runs the `image` its
   document names, and the launcher writes Xynolog's images at the images
   release this CLI was released with (`upstream.lock.json`):
-  `xynolog init` names `ghcr.io/xynolog/xynolog-gateway:26.11.0` when that
-  release is 26.11.0, and the Browser, which no KB owns, runs the image its
+  `xynolog init` names `ghcr.io/xynolog/xynolog-gateway:26.12.1` when that
+  release is 26.12.1, and the Browser, which no KB owns, runs the image its
   own document names, written the same way. An image tagged `:local`, built
   on this machine by the images repository's `make build`, is never pulled; a
   KB runs one by naming it, and a development build of the CLI, whose lock
