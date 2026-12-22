@@ -252,8 +252,7 @@ xynolog stop
   document a start runs), `keycloak-port` and `secret-store`.
   `xynolog settings <name> <value>` sets one, checked as a start would check
   it, and `--unset` returns it to its default. Showing reads no secret and
-  contacts no store. The Homebrew formula's caveat points a new install here;
-  every command it names is checked to exist (`caveat_test.go`).
+  contacts no store.
 - **`xynolog settings secret` registers where the secrets a document names come from** — pointers,
   never values. `xynolog settings secret set ANTHROPIC_API_KEY` walks an interactive
   provider-then-path flow (or pass the source directly:
