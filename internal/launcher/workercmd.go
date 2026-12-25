@@ -75,9 +75,10 @@ kb add
 kb remove
   Switch a worker off for a knowledge base here. It stops work there, and its
   account there is locked: now where the stack runs, else before its next start
-  lets anybody in. Switched on again, it is the same worker, and what it did
-  there is still its own. With a <domain>, stop serving a knowledge base
-  somebody else runs; the grant there stays until its operator revokes it.
+  lets anybody in. At an issuer somebody else runs, its account is theirs to
+  lock. Switched on again, it is the same worker, and what it did there is still
+  its own. With a <domain>, stop serving a knowledge base somebody else runs;
+  the grant there stays until its operator revokes it.
 
 key
   Print the public half of the key a worker signs its sign-ins with, made on

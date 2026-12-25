@@ -580,7 +580,11 @@ func flowWorkers(x executor, fc flowCtx, addr string, otel []string) int {
 	if w.asked.name != "" {
 		title = "Worker " + w.asked.name
 	}
-	x.banner(roleBanner(fc, title))
+	banner := roleBanner(fc, title)
+	if w.asked.turn == turnOff {
+		banner = "Switching off worker " + w.asked.name
+	}
+	x.banner(banner)
 	entries := map[string]servedKB{}
 	p := placementOf(fc, x.exposure(addr))
 	for _, d := range w.on {

@@ -10496,6 +10496,18 @@ func TestAWorkerSwitchedOffWhoseAccountCannotBeLockedFails(t *testing.T) {
 	}
 }
 
+// At a knowledge base whose issuer somebody else runs, a worker switched off
+// stops, and its account is said to be theirs to lock: the launcher has no part
+// in that issuer, and does not have to reach it.
+func TestAWorkerSwitchedOffWhereSomebodyElseRunsTheIssuerSaysWhoLocksIt(t *testing.T) {
+	s := newScenario(t, "container")
+	mustRun(t, s, "start")
+	externalIssuer(t, s)
+	said, argv := mustRun(t, s, "worker", "kb", "remove", "--worker", "local")
+	mustContain(t, "worker kb remove", said, "xynolog-worker-local", "https://id.example.com/realms/xynolog", "whoever runs that issuer", "local is off")
+	mustContain(t, "worker kb remove", argv, "rm fid-xynolog-worker-local")
+}
+
 // A knowledge base somebody else runs is served by a worker this machine
 // provides, with its own models, at the gateway and as the client it was added
 // with, at the issuer that gateway names. `local`, whose models are each

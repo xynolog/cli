@@ -41,9 +41,14 @@ func flowIssuer(x executor, fc flowCtx, addr string) int {
 
 // flowAccounts: Xynolog's own accounts at the knowledge base's issuer, for a
 // start of workers alone: at the shared one, which has to be up, its realm's,
-// brought up to date and proved (flowRealm); at one somebody else runs, proved.
+// brought up to date and proved (flowRealm); at one somebody else runs, proved,
+// unless a worker is switched off, whose account there only they can lock.
 func flowAccounts(x executor, fc flowCtx, addr string) int {
 	if fc.stack.KnowledgeBase.Spec.Issuer.Shared == nil {
+		if w := fc.plan.Workers.asked; w.turn == turnOff {
+			x.say(sayWarn, "%s can still sign in at %s: whoever runs that issuer locks its account there.", workerClientID(w.name), fc.plan.Roles["identity"].Issuer)
+			return 0
+		}
 		return flowDepRole(x, "identity", fc, addr)
 	}
 	password, ok := x.identityAdminPassword()
