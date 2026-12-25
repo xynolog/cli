@@ -512,7 +512,7 @@ func showBrowserDocument(u *UI, kb kbRoot) []settingLine {
 	return []settingLine{
 		{doc.path, "the Browser's document: edit it, and the next start runs what it says"},
 		{string(doc.spec.Image), "spec.image"},
-		{doc.spec.Resources.Limits.Memory, "spec.resources.limits.memory"},
+		{string(doc.spec.Resources.Limits.Memory), "spec.resources.limits.memory"},
 		{doc.endpoint(), "spec.port"},
 	}
 }
@@ -534,7 +534,7 @@ func showIssuerDocument(u *UI, kb kbRoot) []settingLine {
 	lines := []settingLine{
 		{doc.path, "the issuer's document: edit it, and the next start runs what it says"},
 		{string(doc.spec.Image), "spec.image"},
-		{doc.spec.Resources.Limits.Memory, "spec.resources.limits.memory"},
+		{string(doc.spec.Resources.Limits.Memory), "spec.resources.limits.memory"},
 		{fmt.Sprintf("http://localhost:%d", doc.spec.Port), "spec.port"},
 	}
 	if db.External != nil {
@@ -542,7 +542,7 @@ func showIssuerDocument(u *UI, kb kbRoot) []settingLine {
 	}
 	return append(lines,
 		settingLine{string(*db.Image), "spec.database.image"},
-		settingLine{db.Resources.Limits.Memory, "spec.database.resources.limits.memory"},
+		settingLine{string(db.Resources.Limits.Memory), "spec.database.resources.limits.memory"},
 		settingLine{strconv.Itoa(*db.Port), "spec.database.port"},
 	)
 }
@@ -564,7 +564,7 @@ func showVectorStoreDocument(u *UI, kb kbRoot) []settingLine {
 		{doc.path, "the vector store's document: edit it, and the next start runs what it says"},
 		{doc.spec.Type, "spec.type"},
 		{string(doc.spec.Image), "spec.image"},
-		{doc.spec.Resources.Limits.Memory, "spec.resources.limits.memory"},
+		{string(doc.spec.Resources.Limits.Memory), "spec.resources.limits.memory"},
 		{fmt.Sprintf("http://localhost:%d", doc.spec.Port), "spec.port"},
 	}
 }
@@ -585,7 +585,7 @@ func showWorkerPoolDocument(u *UI, kb kbRoot) []settingLine {
 	return []settingLine{
 		{doc.path, "the worker's document: edit it, and the next start that runs a worker runs what it says"},
 		{string(doc.spec.Worker.Image), "spec.worker.image"},
-		{doc.spec.Worker.Resources.Limits.Memory, "spec.worker.resources.limits.memory"},
+		{string(doc.spec.Worker.Resources.Limits.Memory), "spec.worker.resources.limits.memory"},
 		{string(doc.spec.LogLevel), "spec.logLevel"},
 	}
 }

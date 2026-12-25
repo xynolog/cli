@@ -13547,7 +13547,7 @@ func TestMarkDelegateRefusedRunsNoJob(t *testing.T) {
 	}
 	mustContain(t, "refusal", stdout+stderr, "the queue is full")
 	for _, frame := range published(t, s) {
-		for _, lifecycle := range []string{"job:report-progress", "job:fail", "job:complete"} {
+		for _, lifecycle := range []string{"job:report-progress", "job:fail", "job:complete", "job:conclude"} {
 			if strings.Contains(frame, `"channel":"`+lifecycle+`"`) {
 				t.Errorf("a job the stack refused to create ran:\n%s", frame)
 			}

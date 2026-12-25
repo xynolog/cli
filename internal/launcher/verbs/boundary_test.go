@@ -41,10 +41,11 @@ var allowedLauncherSurface = map[string]bool{
 	// The Browser a verb hands off to.
 	"BrowserProbe": true, "BrowserTarget": true,
 	// `xynolog mcp`: the knowledge bases signed in to, one session for each held
-	// across calls, why one cannot be reached, and the version it names itself
-	// by to its client.
+	// across calls, and why one cannot be reached.
 	"SignedInKnowledgeBases": true, "KnowledgeBase": true, "Sessions": true, "NewSessions": true,
 	"NoSignIn": true, "UnknownKnowledgeBase": true, "CodespaceUnreachable": true, "NoGatewayRecorded": true,
+	// The version `xynolog mcp` gives its client, and that a write made with
+	// xynolog itself states.
 	"BuildVersion": true,
 	// The transport seam the tests drive.
 	"UseTransport": true,

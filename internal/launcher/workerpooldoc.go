@@ -63,5 +63,5 @@ func readWorkerPoolDocument(u *UI, preview bool) (workerPoolDocument, bool) {
 func (p *launchPlan) runWorkerAs(doc workerPoolDocument) {
 	p.Worker = doc
 	p.Images["worker"] = string(doc.spec.Worker.Image)
-	p.Memory["worker"] = doc.spec.Worker.Resources.Limits.Memory
+	p.Memory["worker"] = string(doc.spec.Worker.Resources.Limits.Memory)
 }

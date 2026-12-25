@@ -17,12 +17,16 @@ import (
 	"github.com/xynolog/sdk/go/bus"
 )
 
-// statusOf is job-1's status, as the dispatcher answers it, the fixture's
-// signed-in person its requester, with more members.
-func statusOf(t *testing.T, status string, more string) json.RawMessage {
-	t.Helper()
-	return json.RawMessage(`{"jobId":"job-1","type":"mark","status":"` + status + `","userId":"did:web:example.org:users:t","created":"2026-10-26T00:00:00Z"` + more + `}`)
+// jobIn is job-1 in a state, as the dispatcher answers it, the fixture's
+// signed-in person its requester, with the state's own members.
+func jobIn(status string, more string) json.RawMessage {
+	return json.RawMessage(`{"status":"` + status + `","metadata":{"id":"job-1","type":"mark","userId":"did:web:example.org:users:t","created":"2026-10-26T00:00:00Z","revision":1,"retryCount":0,"maxRetries":1},"params":{"resourceId":"res-1","motivation":"highlighting"}` + more + `}`)
 }
+
+const (
+	jobStarted = `,"startedAt":"2026-10-26T00:00:01Z"`
+	jobEnded   = `,"completedAt":"2026-10-26T00:00:02Z"`
+)
 
 func TestMCPJobStatusAnswersEachStateThroughTheOneMapping(t *testing.T) {
 	for _, c := range []struct {
@@ -31,14 +35,16 @@ func TestMCPJobStatusAnswersEachStateThroughTheOneMapping(t *testing.T) {
 		failed             string
 	}{
 		{"pending", "pending", ``, map[string]any{"status": "working"}, ""},
-		{"running, with its last progress", "running", `,"progress":{"percentage":40,"message":{"code":"analyzing"}}`, map[string]any{"status": "working", "statusMessage": "Analyzing text"}, ""},
-		{"complete, with its result", "complete", `,"result":{"found":3,"persisted":3}`, map[string]any{"status": "completed", "result": map[string]any{"found": 3, "persisted": 3}}, ""},
-		{"cancelled", "cancelled", ``, map[string]any{"status": "cancelled"}, ""},
-		{"failed, in the worker's words", "failed", `,"error":"the model refused"`, nil, "the model refused"},
+		{"running, before its first progress", "running", jobStarted + `,"progress":{}`, map[string]any{"status": "working"}, ""},
+		{"running, with its last progress", "running", jobStarted + `,"progress":{"percentage":40,"message":{"code":"analyzing"}}`, map[string]any{"status": "working", "statusMessage": "Analyzing text"}, ""},
+		{"complete, with its result", "complete", jobStarted + jobEnded + `,"result":{"found":3,"persisted":3}`, map[string]any{"status": "completed", "result": map[string]any{"found": 3, "persisted": 3}}, ""},
+		{"complete, its worker having said no result", "complete", jobStarted + jobEnded + `,"result":{}`, map[string]any{"status": "completed", "result": map[string]any{}}, ""},
+		{"cancelled", "cancelled", jobEnded, map[string]any{"status": "cancelled"}, ""},
+		{"failed, in the worker's words", "failed", jobStarted + jobEnded + `,"error":"the model refused"`, nil, "Job job-1 failed: the model refused"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cs, fake, _ := mcpFixture(t)
-			fake.QueueReply(bus.JobStatusRequested.Request().Channel(), statusOf(t, c.status, c.more))
+			fake.QueueReply(bus.JobStatusRequested.Request().Channel(), jobIn(c.status, c.more))
 			result := callTool(t, cs, "job_status", map[string]any{"jobId": "job-1"})
 			if c.failed != "" {
 				// A job's failure is the tool's, never a protocol error.
@@ -50,14 +56,9 @@ func TestMCPJobStatusAnswersEachStateThroughTheOneMapping(t *testing.T) {
 			if result.IsError {
 				t.Fatalf("job_status refused:\n%s", said(result))
 			}
-			got := structured(t, result)
-			if got["jobId"] != "job-1" {
-				t.Errorf("jobId is %v", got["jobId"])
-			}
-			for name, want := range c.want {
-				if written, wanted := jsonText(got[name]), jsonText(want); written != wanted {
-					t.Errorf("%s is %s, want %s", name, written, wanted)
-				}
+			c.want["jobId"] = "job-1"
+			if written, wanted := jsonText(structured(t, result)), jsonText(c.want); written != wanted {
+				t.Errorf("the answer is %s, want %s", written, wanted)
 			}
 		})
 	}
@@ -68,7 +69,7 @@ func TestMCPJobStatusAnswersEachStateThroughTheOneMapping(t *testing.T) {
 func TestMCPAJobThatIsNotTheCallersIsUnknown(t *testing.T) {
 	t.Run("another person's", func(t *testing.T) {
 		cs, fake, _ := mcpFixture(t)
-		another := strings.Replace(string(statusOf(t, "running", ``)), "users:t", "users:someone-else", 1)
+		another := strings.Replace(string(jobIn("running", jobStarted+`,"progress":{}`)), "users:t", "users:someone-else", 1)
 		fake.QueueReply(bus.JobStatusRequested.Request().Channel(), json.RawMessage(another), json.RawMessage(another))
 		for _, tool := range []string{"job_status", "job_cancel"} {
 			result := callTool(t, cs, tool, map[string]any{"jobId": "job-1"})
