@@ -652,11 +652,11 @@ var stackServices = func() []string {
 var telemetryRoles = []string{"collector", "metrics", "traces"}
 
 // sharedRoles: the roles whose container the launcher runs for every knowledge base here
-// rather than for one stack, in the order a bare stop stops them after the
-// stack: the worker, before the issuer it signs in at and the collector it
-// exports to; the issuer, Keycloak before the PostgreSQL it keeps its realms
-// in; the telemetry; the machine's Ollama; the Browser. Neither sweep names
-// them; each is kept, replaced and stopped from its own record.
+// rather than for one stack, in the order a bare stop stops them: the worker
+// before the last stack, whose jobs it does (needsStack), and after the stack
+// the issuer, Keycloak before the PostgreSQL it keeps its realms in; the
+// telemetry; the machine's Ollama; the Browser. Neither sweep names them; each
+// is kept, replaced and stopped from its own record.
 var sharedRoles = slices.Concat([]string{"worker", "identity", "identity-store"}, telemetryRoles, []string{"inference", "browser"})
 
 // machineServedRoles: the roles of a knowledge base's stack that the
@@ -670,6 +670,14 @@ var machineServedRoles = []string{"vectors"}
 // stop of the last stack stops them: the shared roles', then the vector
 // store's.
 var machineRoles = slices.Concat(sharedRoles, machineServedRoles)
+
+// needsStack: whether role, one of machineRoles, needs a service of a
+// knowledge base's own. A bare stop of the last stack stops such a role before
+// that stack, and the rest after it: the Worker, told to stop, gives the jobs
+// it holds back to the dispatcher.
+func needsStack(role string) bool {
+	return slices.ContainsFunc(dependenciesOf(role), func(need string) bool { return !contains(machineRoles, need) })
+}
 
 // stackContainers: every container of the knowledge base keyed key's stack,
 // in teardown order — what a start's preflight and a stop sweep. The

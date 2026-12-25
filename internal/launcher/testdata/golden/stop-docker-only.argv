@@ -1,3 +1,5 @@
+docker stop xynolog-worker
+docker rm xynolog-worker
 docker stop xynolog-example.github.io-test-kb-weaver
 docker stop xynolog-example.github.io-test-kb-smelter
 docker stop xynolog-example.github.io-test-kb-dispatcher
@@ -26,8 +28,6 @@ docker rm xynolog-example.github.io-test-kb-neo4j
 docker rm xynolog-example.github.io-test-kb-gateway
 docker rm xynolog-example.github.io-test-kb-nats
 docker ps -a --filter label=org.xynolog.run=example.github.io-test-kb --format {{.Names}}
-docker stop xynolog-worker
-docker rm xynolog-worker
 docker stop xynolog-keycloak
 docker rm xynolog-keycloak
 docker stop xynolog-postgres
