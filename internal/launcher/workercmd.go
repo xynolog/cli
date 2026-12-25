@@ -545,6 +545,9 @@ func switchWorker(u *UI, name, root string, on bool) (api.MachineWorker, bool) {
 		return none, false
 	}
 	registerRootUse(kb, false, "")
+	if external := st.KnowledgeBase.Spec.Issuer.External; external != nil && !on {
+		u.Warn("%s", accountLeftOpen(name, external.Url))
+	}
 	return listedWorker(u, name)
 }
 

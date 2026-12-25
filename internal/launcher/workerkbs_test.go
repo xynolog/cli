@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -296,6 +297,33 @@ func TestAWorkerIsSwitchedForAKnowledgeBaseThatDoesNotRun(t *testing.T) {
 	}
 	if on := keptState(t).KnowledgeBases[exampleDomain].On; len(on) != 2 {
 		t.Errorf("a refused switch kept %v", on)
+	}
+}
+
+// Where no stack runs and somebody else runs the issuer, no start locks the
+// account of a worker switched off: that it is still open, and whose it is to
+// lock, is a warning. Switched on, there is nothing to warn of.
+func TestAWorkerSwitchedOffAtSomebodyElsesIssuerIsSaidToBeOpenWithNoStackRunning(t *testing.T) {
+	root := knownKB(t, "anthropic", true)
+	replaceIn(t, filepath.Join(root, ".xynolog", "stack", "knowledge-base.yaml"), "    shared:\n      accessTokenLifespan: 300\n",
+		"    external: { type: oidc, url: \"https://id.example.com/realms/kb\" }\n")
+	for _, on := range []bool{false, true} {
+		var warned []string
+		u := &UI{refused: &refusal{}, said: func(kind api.ProgressKind, text string) {
+			if kind == api.ProgressKindWarn {
+				warned = append(warned, text)
+			}
+		}}
+		if _, ok := switchWorker(u, localWorker, root, on); !ok {
+			t.Fatalf("on %v: refused: %+v", on, u.refused)
+		}
+		var want []string
+		if !on {
+			want = []string{"xynolog-worker-local can still sign in at https://id.example.com/realms/kb: whoever runs that issuer locks its account there."}
+		}
+		if !slices.Equal(warned, want) {
+			t.Errorf("on %v: warned %q, want %q", on, warned, want)
+		}
 	}
 }
 

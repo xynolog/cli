@@ -6,6 +6,7 @@ package launcher
 // the knowledge base's own realm in them.
 
 import (
+	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -46,7 +47,7 @@ func flowIssuer(x executor, fc flowCtx, addr string) int {
 func flowAccounts(x executor, fc flowCtx, addr string) int {
 	if fc.stack.KnowledgeBase.Spec.Issuer.Shared == nil {
 		if w := fc.plan.Workers.asked; w.turn == turnOff {
-			x.say(sayWarn, "%s can still sign in at %s: whoever runs that issuer locks its account there.", workerClientID(w.name), fc.plan.Roles["identity"].Issuer)
+			x.say(sayWarn, "%s", accountLeftOpen(w.name, fc.plan.Roles["identity"].Issuer))
 			return 0
 		}
 		return flowDepRole(x, "identity", fc, addr)
@@ -56,6 +57,12 @@ func flowAccounts(x executor, fc flowCtx, addr string) int {
 		return 1
 	}
 	return flowRealm(x, fc, addr, password)
+}
+
+// accountLeftOpen: what is said of the worker name, switched off at a knowledge
+// base whose issuer somebody else runs: no start here locks its account.
+func accountLeftOpen(name, issuer string) string {
+	return fmt.Sprintf("%s can still sign in at %s: whoever runs that issuer locks its account there.", workerClientID(name), issuer)
 }
 
 // flowIssuerStore: the shared issuer's PostgreSQL, for the knowledge base's
