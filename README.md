@@ -714,7 +714,9 @@ session is the stored refresh token from one interactive sign-in.
 `xynolog yield --upload <file>` then registers files as KB resources.
 Files must live under the KB root (storage URIs are repo-relative; the
 content belongs in the repo) — and commit the `.xynolog/events/` files an
-upload creates: they ARE the documents. Both verbs speak to the gateway
+upload creates: they ARE the documents. A file in a hidden place is refused:
+one whose path from the KB root has a file or folder name that begins with
+`.`, such as `.github/page.md`. Both verbs speak to the gateway
 through the Go SDK (`github.com/xynolog/sdk/go`), whose types are generated
 from the gateway's OpenAPI document, as the TypeScript SDK's are.
 Both take `--repo <owner/name>` to target a codespace stack through its

@@ -25,6 +25,8 @@ const yieldUsage = `Usage: xynolog yield --upload <file> [--upload <file>...] [o
 Register local files as resources in a running stack's KB. Files must live
 under the KB root: the storage URI is repo-relative, and the content
 belongs in the repo (commit it — and the .xynolog/events it creates).
+A file in a hidden place is refused: one whose path from the KB root has a
+file or folder name that begins with ".", such as .github/page.md.
 
 Options:
   --upload <file>      File to upload (repeatable)
