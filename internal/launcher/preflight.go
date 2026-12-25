@@ -5,7 +5,9 @@ package launcher
 //
 // A service credential lives in two stores with independent lifecycles — a
 // file per root, and a realm created by the FIRST START AND NEVER AGAIN — and
-// the token's SHAPE matters as well as its value.
+// the token's SHAPE matters as well as its value. A start brings a realm the
+// launcher runs up to date before this asks (updateAccounts), which it cannot
+// do for a secret, nor at an issuer somebody else runs.
 //
 // So a start can hand six services credentials the realm has never seen, and
 // the only symptom is six services failing to authenticate with nothing
@@ -29,13 +31,35 @@ import (
 	xynolog "github.com/xynolog/sdk/go"
 )
 
-// serviceAccountFinding: one service client's reason for refusal. A finding
-// exists only when something is wrong — a clean realm produces none.
+// serviceAccountFinding: one thing wrong with one account. A finding exists
+// only when something is wrong — a clean realm produces none. Every one but
+// accountUnnamed refuses the start.
 type serviceAccountFinding struct {
 	svc    string // the bare service name, e.g. "weaver"
+	cause  accountCause
 	reason string
 	fix    string // what an operator does about it; may be empty
 }
+
+// accountCause: what is wrong, as far as it decides who can put it right
+// (sayAccountRepairs).
+type accountCause int
+
+const (
+	issuerSilent   accountCause = iota // the issuer did not answer
+	signInRefused                      // no such client, or another secret or key on it
+	claimsWrong                        // signed in, and its token does not say what it must
+	accountUnnamed                     // a worker whose token does not say what it is called
+)
+
+// realmAccess: what a start could do about the accounts at its issuer.
+type realmAccess int
+
+const (
+	realmElsewhere realmAccess = iota // somebody else runs the issuer
+	realmClosed                       // the launcher runs it, and its admin refused this start
+	realmOpened                       // the launcher runs it, and this start has just brought its accounts up to date
+)
 
 func (f serviceAccountFinding) String() string {
 	s := serviceClientID(f.svc) + ": " + f.reason
@@ -78,6 +102,7 @@ func verifyServiceAccounts(issuerBase, audience string, accounts realmAccounts) 
 		// of the same sentence buries it.
 		return []serviceAccountFinding{{
 			svc:    secretClients[0],
+			cause:  issuerSilent,
 			reason: fmt.Sprintf("OIDC discovery at %s failed: %v", issuerBase, err),
 			fix:    "is the issuer reachable from this host?",
 		}}, 0
@@ -86,20 +111,17 @@ func verifyServiceAccounts(issuerBase, audience string, accounts realmAccounts) 
 	var findings []serviceAccountFinding
 	observedLifespan := 0
 	// Two causes for a refusal, and the grant cannot tell them apart: Keycloak
-	// answers `invalid_client` for both. Naming both in the fix and resolving
-	// them in the steps below is the honest shape — see preflightIdentity,
-	// where the remedy differs per cause.
+	// answers `invalid_client` for both. So the finding names both, and what to
+	// do about it depends on who runs the realm — see sayAccountRepairs.
 	check := func(svc string, claims map[string]any, err error, fix string) {
 		if err != nil {
-			findings = append(findings, serviceAccountFinding{svc: svc, reason: err.Error(), fix: fix})
+			findings = append(findings, serviceAccountFinding{svc: svc, cause: signInRefused, reason: err.Error(), fix: fix})
 			return
 		}
 		if observedLifespan == 0 {
 			observedLifespan = tokenLifespan(claims)
 		}
-		if f, bad := checkServiceAccountClaims(svc, claims, audience); bad {
-			findings = append(findings, f)
-		}
+		findings = append(findings, checkServiceAccountClaims(svc, claims, audience)...)
 	}
 	for _, svc := range secretClients {
 		claims, err := clientCredentialsClaims(endpoint, xynolog.SecretCredential{Issuer: issuerBase, ClientID: serviceClientID(svc), ClientSecret: accounts.secrets[svc]})
@@ -131,58 +153,51 @@ func tokenLifespan(claims map[string]any) int {
 	return exp - iat
 }
 
-// checkServiceAccountClaims: what decides whether a token this realm mints
-// will be ACCEPTED by the services that receive it — its roles and its
-// audience — and named as what it is: an agent's (kindClaim).
-func checkServiceAccountClaims(svc string, claims map[string]any, audience string) (serviceAccountFinding, bool) {
-	if !flatRolesContain(claims["roles"], serviceRole) {
-		reason := fmt.Sprintf("token carries no flat `roles` array containing %q", serviceRole)
-		fix := "the realm's hardcoded-claim mapper for this client"
-		if nested, ok := claims["realm_access"].(map[string]any); ok && flatRolesContain(nested["roles"], serviceRole) {
+// checkServiceAccountClaims: everything wrong with a token this realm mints
+// for svc's account. The services that receive it decide by its roles and its
+// audience whether to accept it, and name its bearer as an agent by its kind
+// and as this worker by its name.
+func checkServiceAccountClaims(svc string, claims map[string]any, audience string) []serviceAccountFinding {
+	var findings []serviceAccountFinding
+	find := func(cause accountCause, fix, reason string, args ...any) {
+		findings = append(findings, serviceAccountFinding{svc: svc, cause: cause, reason: fmt.Sprintf(reason, args...), fix: fix})
+	}
+	// Its own roles, each of them, and none of the others' (accountRoles). A
+	// role Xynolog does not know is the deployment's own business.
+	for _, role := range accountRoles(svc) {
+		nested, _ := claims["realm_access"].(map[string]any)
+		switch {
+		case flatRolesContain(claims[rolesClaim], role):
+		case flatRolesContain(nested["roles"], role):
 			// Naming this case is the point: it is the one wrong shape that
 			// looks right in the Keycloak console.
-			reason = "token carries " + serviceRole + " in the NESTED realm_access.roles, not the flat `roles` claim the gateway reads"
-			fix = "fix the client's hardcoded-claim mapper (claim.name must be `roles`)"
+			find(claimsWrong, "the client's hardcoded-claim mapper must name the claim `roles`",
+				"the token carries %q in the nested realm_access.roles, not in the flat `roles` claim the gateway reads", role)
+		case role == workerRole:
+			find(claimsWrong, "", "the token's `roles` lacks %q, so this worker can never claim a job", role)
+		default:
+			find(claimsWrong, "", "the token's `roles` lacks %q, so no service of this stack would take it", role)
 		}
-		return serviceAccountFinding{svc: svc, reason: reason, fix: fix}, true
 	}
-	// Every further role the realm document stamps on THIS client — the
-	// worker's, which the dispatcher admits a job:claim by. Derived from the
-	// function that renders the mapper, so a role added there is asked for here
-	// without a second list to forget. A realm created before the role holds
-	// the mapper rendering only the service role: the worker authenticates and
-	// can never claim a job — a broken deployment, so a refusal, not a warning.
-	for _, role := range serviceRoles(svc) {
-		if role == serviceRole || flatRolesContain(claims["roles"], role) {
-			continue
+	for _, role := range rolesOfOthers(svc) {
+		if flatRolesContain(claims[rolesClaim], role) {
+			find(claimsWrong, "", "the token's `roles` holds %q, and an account carries only its own role", role)
 		}
-		reason := fmt.Sprintf("token's flat `roles` lacks %q, which the realm document stamps on this client", role)
-		if role == workerRole {
-			reason += " — this worker can never claim a job"
-		}
-		return serviceAccountFinding{
-			svc:    svc,
-			reason: reason,
-			fix:    fmt.Sprintf("the realm's hardcoded-claim mapper for this client does not render %q — a realm created before that role", role),
-		}, true
 	}
 	if !audienceContains(claims["aud"], audience) {
-		return serviceAccountFinding{
-			svc:    svc,
-			reason: fmt.Sprintf("token's `aud` does not carry this knowledge base's resource identity (%s)", audience),
-			fix:    "the realm's audience mapper names a different knowledge base",
-		}, true
+		find(claimsWrong, "the realm's audience mapper names a different knowledge base",
+			"the token's `aud` does not carry this knowledge base's resource identity (%s)", audience)
 	}
-	// The account's kind: without it the token reads as a person's, and the
-	// service is named as one.
+	// Without its kind the token reads as a person's, and its bearer is named
+	// as one.
 	if kind, _ := claims[kindClaim].(string); kind != agentKind {
-		return serviceAccountFinding{
-			svc:    svc,
-			reason: fmt.Sprintf("token carries no `%s` of %q, which the realm document stamps on every service's account and no person's", kindClaim, agentKind),
-			fix:    "the realm's hardcoded-claim mapper for this client — a realm created before the claim",
-		}, true
+		find(claimsWrong, "a hardcoded-claim mapper on the client stamps it",
+			"the token carries no `%s` of %q, by which an agent's account is told from a person's", kindClaim, agentKind)
 	}
-	return serviceAccountFinding{}, false
+	if name, _ := claims[nameClaim].(string); svc == "worker" && strings.TrimSpace(name) == "" {
+		find(accountUnnamed, "", "the token carries no `%s`, so nothing says what this worker is called", nameClaim)
+	}
+	return findings
 }
 
 // publicClientFinding: one human-facing client's problem. `warnOnly` findings

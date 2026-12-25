@@ -2374,22 +2374,17 @@ func TestTwoKnowledgeBasesShareOneIssuer(t *testing.T) {
 }
 
 // A start creates the knowledge base's realm when its Keycloak holds none, and
-// a later start finds it held and leaves it as it is: one create across both,
-// as a realm outlives Keycloak in its database.
-func TestAStartCreatesTheRealmOnceAndLeavesItThereafter(t *testing.T) {
+// a later start finds it held: one create across both, as a realm outlives
+// Keycloak in its database. A realm that is up to date is written to by no
+// later start, and none says a word about its accounts.
+func TestAStartCreatesTheRealmOnce(t *testing.T) {
 	s := newScenario(t, "container")
 	stdout, stderr, code := s.run(t, "start")
 	if code != 0 {
 		t.Fatalf("the first start: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	doc := realmOf(t, s, testKBKey)
-	var created struct {
-		Realm string `json:"realm"`
-	}
-	if err := json.Unmarshal([]byte(doc), &created); err != nil || created.Realm == "" {
-		t.Fatalf("the realm the first start created names no realm (%v):\n%s", err, doc)
-	}
-	mustContain(t, "the first start", stdout+stderr, "Realm "+created.Realm+": created")
+	mustContain(t, "the first start", stdout+stderr, "Realm "+testKBKey+": created")
+	realmOf(t, s, testKBKey)
 
 	if _, stderr, code := s.run(t, "stop"); code != 0 {
 		t.Fatalf("stop: exit %d\nstderr:\n%s", code, stderr)
@@ -2398,14 +2393,187 @@ func TestAStartCreatesTheRealmOnceAndLeavesItThereafter(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("the second start: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	mustContain(t, "the second start", stdout+stderr, "Realm "+created.Realm+": held by Keycloak, left as it is")
-	log, err := os.ReadFile(filepath.Join(s.fakertDir, "admin-"+containerOf("keycloak")+".log"))
+	mustContain(t, "the second start", stdout+stderr, "Realm "+testKBKey+": held by Keycloak")
+	mustNotContain(t, "the second start", stdout+stderr, "Realm "+testKBKey+": created", "Realm "+testKBKey+": updated")
+	if got, want := adminWrites(t, s), []string{"POST /admin/realms " + testKBKey}; !slices.Equal(got, want) {
+		t.Fatalf("the two starts wrote %q to Keycloak, want %q", got, want)
+	}
+}
+
+// adminWrites: what was written to the shared Keycloak's admin API, in order.
+func adminWrites(t *testing.T, s *scenario) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(s.fakertDir, "admin-"+containerOf("keycloak")+".log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(string(log), "POST /admin/realms "); got != 1 {
-		t.Fatalf("the two starts created the realm %d times, want once:\n%s", got, log)
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// clientsOf: the clients of the realm the shared Keycloak holds for the
+// knowledge base keyed key, by their client ids.
+func clientsOf(t *testing.T, s *scenario, key string) map[string]map[string]any {
+	t.Helper()
+	var doc struct {
+		Clients []map[string]any `json:"clients"`
 	}
+	if err := json.Unmarshal([]byte(realmOf(t, s, key)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	clients := map[string]map[string]any{}
+	for _, c := range doc.Clients {
+		clients[c["clientId"].(string)] = c
+	}
+	return clients
+}
+
+// stampedBy: each claim a client's mappers put into its token, as they write
+// it.
+func stampedBy(client map[string]any) map[string]string {
+	claims := map[string]string{}
+	mappers, _ := client["protocolMappers"].([]any)
+	for _, m := range mappers {
+		config, _ := m.(map[string]any)["config"].(map[string]any)
+		if name, ok := config["claim.name"].(string); ok {
+			claims[name], _ = config["claim.value"].(string)
+		}
+	}
+	return claims
+}
+
+// asAnOlderLauncherLeftIt makes the realm the shared Keycloak holds for the
+// knowledge base keyed key one from before a worker had its own role alone and
+// a name: this machine's worker, and one let in by hand as alice, each carry
+// the services' role as well and are called nothing. It lacks the weaver's
+// client too, as a realm from before a service was added does.
+func asAnOlderLauncherLeftIt(t *testing.T, s *scenario, key string) {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(realmOf(t, s, key)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	older := func(worker map[string]any) map[string]any {
+		b, err := json.Marshal(worker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var copied map[string]any
+		if err := json.Unmarshal(b, &copied); err != nil {
+			t.Fatal(err)
+		}
+		var mappers []any
+		for _, m := range copied["protocolMappers"].([]any) {
+			config := m.(map[string]any)["config"].(map[string]any)
+			switch config["claim.name"] {
+			case "name":
+				continue
+			case "roles":
+				config["claim.value"] = `["xynolog-service","xynolog-worker"]`
+			}
+			mappers = append(mappers, m)
+		}
+		copied["protocolMappers"] = mappers
+		return copied
+	}
+	var clients []any
+	for _, c := range doc["clients"].([]any) {
+		client := c.(map[string]any)
+		switch client["clientId"] {
+		case "xynolog-weaver":
+			continue
+		case "xynolog-worker-local":
+			alice := older(client)
+			alice["clientId"], alice["id"] = "xynolog-worker-alice", "id-of-xynolog-worker-alice"
+			alice["attributes"].(map[string]any)["jwt.credential.kid"] = "alices-key"
+			clients = append(clients, older(client), alice)
+			continue
+		}
+		clients = append(clients, client)
+	}
+	doc["clients"] = clients
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.fakertDir, "realm-"+containerOf("keycloak")+"-"+key+".json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A start brings a realm an older launcher made up to date, without anybody
+// asking for it: it creates a service's client the realm lacks, and leaves
+// each worker, this machine's and one let in by hand alike, with its own role
+// alone and a name. It says each thing it changed. A worker's key it never
+// touches.
+func TestAStartBringsTheRealmsAccountsUpToDate(t *testing.T) {
+	s := newScenario(t, "container")
+	if _, stderr, code := s.run(t, "start"); code != 0 {
+		t.Fatalf("the first start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	if _, stderr, code := s.run(t, "stop"); code != 0 {
+		t.Fatalf("stop: exit %d\nstderr:\n%s", code, stderr)
+	}
+	created := clientsOf(t, s, testKBKey)
+	asAnOlderLauncherLeftIt(t, s, testKBKey)
+
+	stdout, stderr, code := s.run(t, "start")
+	if code != 0 {
+		t.Fatalf("the start on an older realm: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	mustContain(t, "the start on an older realm", stdout+stderr,
+		"Realm "+testKBKey+": created xynolog-weaver",
+		"Realm "+testKBKey+": updated xynolog-worker-local",
+		"Realm "+testKBKey+": updated xynolog-worker-alice",
+		`roles now ["xynolog-worker"] (was ["xynolog-service","xynolog-worker"])`)
+	now := clientsOf(t, s, testKBKey)
+	for id, want := range map[string]map[string]string{
+		"xynolog-weaver":       {"roles": `["xynolog-service"]`, "kind": "agent"},
+		"xynolog-worker-local": {"roles": `["xynolog-worker"]`, "kind": "agent", "name": "xynolog-worker-local"},
+		"xynolog-worker-alice": {"roles": `["xynolog-worker"]`, "kind": "agent", "name": "xynolog-worker-alice"},
+	} {
+		client, ok := now[id]
+		if !ok {
+			t.Errorf("the realm holds no %s", id)
+			continue
+		}
+		if got := stampedBy(client); !maps.Equal(got, want) {
+			t.Errorf("%s's token says %v, want %v", id, got, want)
+		}
+	}
+	if got := now["xynolog-worker-alice"]["attributes"].(map[string]any)["jwt.credential.kid"]; got != "alices-key" {
+		t.Errorf("the start changed the key of a worker let in by hand, to %v", got)
+	}
+	for id, client := range created {
+		if was, is := stampedBy(client), stampedBy(now[id]); id != "xynolog-worker-local" && !maps.Equal(was, is) {
+			t.Errorf("%s's token says %v, and said %v before", id, is, was)
+		}
+	}
+}
+
+// A start whose password no longer opens Keycloak's admin cannot look at the
+// realm's accounts. It says so, and goes on where they are right; where one is
+// out of date it refuses, and names the password.
+func TestAStartThatKeycloaksAdminRefuses(t *testing.T) {
+	s := newScenario(t, "container")
+	if _, stderr, code := s.run(t, "start"); code != 0 {
+		t.Fatalf("the first start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	sharedRunsAsRecorded(t, s, "postgres", "keycloak")
+	s.extraEnv = append(s.extraEnv, "KC_BOOTSTRAP_ADMIN_PASSWORD=not-what-it-was-first-run-with")
+
+	stdout, stderr, code := s.run(t, "start")
+	if code != 0 {
+		t.Fatalf("a start on a realm that is up to date: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	mustContain(t, "a start on a realm that is up to date", stdout+stderr, "Realm "+testKBKey+": whether its accounts are up to date was not looked at", "Invalid user credentials", "KC_BOOTSTRAP_ADMIN_PASSWORD")
+
+	asAnOlderLauncherLeftIt(t, s, testKBKey)
+	stdout, stderr, code = s.run(t, "start")
+	if code == 0 {
+		t.Fatalf("a start on an older realm went on without its admin\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	mustContain(t, "a start on an older realm", stderr, "xynolog-worker-local", "xynolog-service", "KC_BOOTSTRAP_ADMIN_PASSWORD")
+	mustNotContain(t, "a start on an older realm", stderr, "xynolog identity sync")
 }
 
 // sharedVectorsBlock: the fixture KnowledgeIndex document's vector store, the

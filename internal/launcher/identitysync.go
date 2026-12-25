@@ -1,29 +1,31 @@
 package launcher
 
-// identitysync.go — `xynolog identity sync`: reconcile a realm's
-// service-account clients against `secretClients` and the shared worker.
+// identitysync.go — bringing a realm that exists up to date with what this
+// launcher needs of it.
 //
-// The repair half of the preflight. A realm is created by its FIRST start and
-// never again, so a deployment that predates a client simply does not have it,
-// and `preflightIdentity` correctly refuses to start. Creating it afresh would
-// mean deleting the realm, and the realm holds the accounts; this reconciles it
-// in place, so the refusal names a command, and a new client costs a line in
-// `stackServices` rather than a paragraph of console steps.
+// A realm is created once, by the first start that finds it absent, and it
+// holds people's accounts, so it is never made again: one that predates a
+// client, or a claim on one, is reconciled in place, through the admin API.
 //
-// CONFIGURATION ONLY, NEVER ACCOUNTS. It creates what is missing and removes
-// nothing. That is the property that makes it safe to run against a deployment
-// with real users, and it is asserted rather than merely intended
+//   - reconcileAccounts, the services' and the workers' accounts: by every
+//     start, and by `xynolog identity sync`.
+//   - syncRealm, which adds what people sign in through and the lifetime of a
+//     token: by the command alone.
+//
+// CONFIGURATION ONLY, NEVER A PERSON'S ACCOUNT, and it deletes nothing. That is
+// the property that makes it safe to run against a deployment with real users,
+// and it is asserted rather than merely intended
 // (`TestIdentitySyncTouchesNoAccounts`).
 //
-// The client it creates comes from `serviceAccountClient` or `workerClient` —
-// the same renderers the realm's creation uses. Restating the shape here would
-// be a mirror of the realm document, and the flat `roles` claim plus the audience mapper are
-// exactly what a hand-created client gets wrong.
+// A client it creates comes from `serviceAccountClient` or `workerClient`, and
+// a claim it brings up to date from the same statement of it (stampedClaim).
+// Restating either here would be a mirror of the realm document.
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -49,16 +51,15 @@ type syncReport struct {
 // realm change costs a line in one function instead of a paragraph of console
 // steps holds for missing clients and nothing else.
 //
-// Additive. It creates absent clients, ADDS absent redirect URIs, and
-// turns off a flow that should be off. It deletes no client, drops no redirect
-// URI a deployment added, and never reads or writes an account.
+// It deletes no client and no mapper, drops no redirect URI a deployment
+// added, and never reads or writes a person's account.
 func syncRealm(adminBase, realm, adminUser, adminPass, audience string, lifespan, browserPort int, accounts realmAccounts) (syncReport, error) {
 	base := strings.TrimSuffix(adminBase, "/")
 	token, err := adminToken(base, adminUser, adminPass)
 	if err != nil {
 		return syncReport{}, err
 	}
-	rep, err := reconcileServiceClients(base, realm, token, audience, accounts)
+	rep, err := reconcileAccounts(base, realm, token, audience, accounts, takeWorkersKey)
 	if err != nil {
 		return rep, err
 	}
@@ -214,101 +215,61 @@ func updateClient(base, realm, token, uuid string, patch map[string]any) error {
 	return nil
 }
 
-// reconcileRolesMapper brings an existing service client's roles mapper to
-// what the realm document renders for it. The mapper is a sub-resource
-// with its own endpoint — a client-level PUT does not reach it — and it is
-// updated IN PLACE, by id, so the client ends with one `roles` claim, not two.
-// A client with no such mapper is left alone: that is a hand-built client the
-// preflight already refuses by name, and inventing its mapper here would be
-// asserting something about an issuer this launcher did not configure.
+// reconcileClaim brings the token of the account whose client is c to say want.
+// What counts is what the token says, so it looks at every mapper that stamps
+// the claim, under whatever name, and at the launcher's own, whatever that was
+// made to stamp: each comes to be the mapper the realm document renders, in
+// place, keeping its id and its name. Two that disagreed would leave it to
+// their order which is right. None is deleted, and one is added where none is.
 //
-// Returns what changed, for the report; "" when the mapper already agrees.
-func reconcileRolesMapper(base, realm, token, svc string, c existingClient) (string, error) {
-	want := serviceRolesClaim(svc)
+// A mapper is a sub-resource with its own endpoint: a client-level PUT does
+// not reach it.
+//
+// Returns what changed, for the report; "" when the token says it already.
+func reconcileClaim(base, realm, token string, c existingClient, want stampedClaim) (string, error) {
+	rendered := want.rendered()
+	config := rendered["config"].(map[string]string)
+	stamped, changed, was := false, false, ""
 	mappers, _ := c.rep["protocolMappers"].([]any)
 	for _, m := range mappers {
 		mapper, _ := m.(map[string]any)
-		if mapper["name"] != serviceRoleMapperName {
+		have, _ := mapper["config"].(map[string]any)
+		stamps := have["claim.name"] == want.claim
+		if !stamps && mapper["name"] != want.mapper {
 			continue
 		}
-		cfg, _ := mapper["config"].(map[string]any)
-		have, _ := cfg["claim.value"].(string)
-		if have == want {
-			return "", nil
-		}
-		id, _ := mapper["id"].(string)
-		if id == "" {
-			return "", fmt.Errorf("the %q mapper carries no id to update it by", serviceRoleMapperName)
-		}
-		if cfg == nil {
-			cfg = map[string]any{}
-		}
-		cfg["claim.value"] = want
-		mapper["config"] = cfg
-		if err := updateClientMapper(base, realm, token, c.uuid, id, mapper); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("roles mapper now renders %s (was %s)", want, have), nil
-	}
-	return "", nil
-}
-
-// reconcileKindMapper brings an existing account's client to want, the kind
-// mapper the realm document renders for it (agentKindMapperName): added when
-// the client has none — every client of a realm created before the claim —
-// and brought back to what it renders when it says otherwise. Unlike the roles
-// mapper, an absent one is not a hand-built client's: the launcher made every
-// client of a realm it runs, and only the claim is newer than they are.
-//
-// Returns what changed, for the report; "" when the mapper already agrees.
-func reconcileKindMapper(base, realm, token string, c existingClient, want map[string]any) (string, error) {
-	wantCfg, _ := want["config"].(map[string]string)
-	mappers, _ := c.rep["protocolMappers"].([]any)
-	for _, m := range mappers {
-		mapper, _ := m.(map[string]any)
-		if mapper["name"] != agentKindMapperName {
-			continue
-		}
-		cfg, _ := mapper["config"].(map[string]any)
-		agrees := true
-		for k, v := range wantCfg {
-			if have, _ := cfg[k].(string); have != v {
-				agrees = false
-			}
+		stamped = true
+		agrees := mapper["protocolMapper"] == rendered["protocolMapper"]
+		for k, v := range config {
+			agrees = agrees && have[k] == v
 		}
 		if agrees {
-			return "", nil
+			continue
 		}
 		id, _ := mapper["id"].(string)
 		if id == "" {
-			return "", fmt.Errorf("the %q mapper carries no id to update it by", agentKindMapperName)
+			return "", fmt.Errorf("the mapper %v carries no id to update it by", mapper["name"])
 		}
-		updated := map[string]any{}
-		for k, v := range want {
-			updated[k] = v
-		}
-		updated["id"] = id
+		updated := maps.Clone(rendered)
+		updated["id"], updated["name"] = id, mapper["name"]
 		if err := updateClientMapper(base, realm, token, c.uuid, id, updated); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("kind mapper now stamps %s %q", kindClaim, agentKind), nil
-	}
-	if err := createClientMapper(base, realm, token, c.uuid, want); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("kind mapper added (%s %q)", kindClaim, agentKind), nil
-}
-
-// renderedMapper: the mapper named name on client, a client the realm
-// document renders.
-func renderedMapper(client map[string]any, name string) (map[string]any, bool) {
-	mappers, _ := client["protocolMappers"].([]map[string]any)
-	for _, m := range mappers {
-		if m["name"] == name {
-			return m, true
+		changed = true
+		if value, _ := have["claim.value"].(string); stamps && value != "" && value != want.value {
+			was = " (was " + want.shown(value) + ")"
 		}
 	}
-	return nil, false
+	if !stamped {
+		if err := createClientMapper(base, realm, token, c.uuid, rendered); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s added (%s)", want.claim, want.shown(want.value)), nil
+	}
+	if !changed {
+		return "", nil
+	}
+	return fmt.Sprintf("%s now %s%s", want.claim, want.shown(want.value), was), nil
 }
 
 // createClientMapper: POST one protocol mapper onto a client.
@@ -356,72 +317,77 @@ func updateClientMapper(base, realm, token, uuid, mapperID string, mapper map[st
 	return nil
 }
 
-// syncServiceClients reconciles `realm`'s service accounts.
-//
-// `adminBase` is Keycloak's root as this process can reach it (the launcher's
-// own localhost form), not the issuer URL a token carries.
-func syncServiceClients(adminBase, realm, adminUser, adminPass, audience string, accounts realmAccounts) (syncReport, error) {
-	base := strings.TrimSuffix(adminBase, "/")
-	token, err := adminToken(base, adminUser, adminPass)
-	if err != nil {
-		return syncReport{}, err
-	}
-	return reconcileServiceClients(base, realm, token, audience, accounts)
-}
+// What reconcileAccounts does with a client of this machine's worker that
+// holds another key. A command its owner gives takes the client over, and
+// says whose it was. A start leaves it, and the preflight refuses: every
+// machine starts often, and two at one realm would take it in turn.
+const (
+	takeWorkersKey  = true
+	leaveWorkersKey = false
+)
 
-func reconcileServiceClients(base, realm, token, audience string, accounts realmAccounts) (syncReport, error) {
+// reconcileAccounts brings every account of Xynolog's own at realm to what
+// the realm document states: each service's, this machine's worker's, and that
+// of each worker a grant let in. One of this knowledge base's that the realm
+// lacks is created. One it holds may predate a claim, or a role's coming off
+// it, so its claims are reconciled (reconcileClaim). A secret never is: the
+// launcher cannot know what the realm holds. Nor is a granted worker's key,
+// which is its owner's.
+func reconcileAccounts(base, realm, token, audience string, accounts realmAccounts, takeKey bool) (syncReport, error) {
 	have, err := existingClients(base, realm, token)
 	if err != nil {
 		return syncReport{}, err
 	}
 	var rep syncReport
 	for _, svc := range secretClients {
-		if err := reconcileAccount(base, realm, token, have, svc, serviceAccountClient(svc, accounts.secrets[svc], audience), nil, &rep); err != nil {
+		if err := reconcileAccount(base, realm, token, have, serviceAccountClient(svc, accounts.secrets[svc], audience), accountClaims(svc), nil, &rep); err != nil {
 			return rep, err
 		}
 	}
-	worker := accounts.worker.registeredKey
-	if err := reconcileAccount(base, realm, token, have, "worker", workerClient(localWorkerLabel, worker, audience), &worker, &rep); err != nil {
+	mine := accounts.worker.registeredKey
+	key := &mine
+	if !takeKey {
+		key = nil
+	}
+	if err := reconcileAccount(base, realm, token, have, workerClient(localWorkerLabel, mine, audience), workerClaims(localWorkerLabel), key, &rep); err != nil {
 		return rep, err
+	}
+	for _, label := range grantedLabels(have) {
+		id := workerClientID(label)
+		if err := reconcileHeld(base, realm, token, id, have[id], workerClaims(label), nil, &rep); err != nil {
+			return rep, err
+		}
 	}
 	return rep, nil
 }
 
-// reconcileAccount brings one account's client to client, the client the
-// realm document renders for it, with the roles serviceRoles(rolesOf) states:
-// created when the realm lacks it. Present, it may still carry a role it was
-// created without (the worker's job-claim role), or lack the kind mapper,
-// either of which the preflight refuses, so both mappers are reconciled. A
-// secret is never reconciled: sync cannot know it. A key it does know, and
-// reconciles when key is given.
-func reconcileAccount(base, realm, token string, have map[string]existingClient, rolesOf string, client map[string]any, key *registeredKey, rep *syncReport) error {
+// reconcileAccount: the account whose client the realm document renders as
+// client, with claims: created when the realm lacks it, else brought to them
+// (reconcileHeld).
+func reconcileAccount(base, realm, token string, have map[string]existingClient, client map[string]any, claims []stampedClaim, key *registeredKey, rep *syncReport) error {
 	id := client["clientId"].(string)
-	c, ok := have[id]
-	if !ok {
-		if err := createClient(base, realm, token, client); err != nil {
-			return fmt.Errorf("creating %s: %w", id, err)
-		}
-		rep.created = append(rep.created, id)
-		return nil
+	if c, ok := have[id]; ok {
+		return reconcileHeld(base, realm, token, id, c, claims, key, rep)
 	}
+	if err := createClient(base, realm, token, client); err != nil {
+		return fmt.Errorf("creating %s: %w", id, err)
+	}
+	rep.created = append(rep.created, id)
+	return nil
+}
+
+// reconcileHeld brings c, the client the realm holds as id, to claims, and to
+// key when one is given.
+func reconcileHeld(base, realm, token, id string, c existingClient, claims []stampedClaim, key *registeredKey, rep *syncReport) error {
 	var changes []string
-	change, err := reconcileRolesMapper(base, realm, token, rolesOf, c)
-	if err != nil {
-		return fmt.Errorf("updating %s: %w", id, err)
-	}
-	if change != "" {
-		changes = append(changes, change)
-	}
-	kind, ok := renderedMapper(client, agentKindMapperName)
-	if !ok {
-		return fmt.Errorf("the realm document renders %s with no %q mapper", id, agentKindMapperName)
-	}
-	change, err = reconcileKindMapper(base, realm, token, c, kind)
-	if err != nil {
-		return fmt.Errorf("updating %s: %w", id, err)
-	}
-	if change != "" {
-		changes = append(changes, change)
+	for _, claim := range claims {
+		change, err := reconcileClaim(base, realm, token, c, claim)
+		if err != nil {
+			return fmt.Errorf("updating %s: %s: %w", id, claim.claim, err)
+		}
+		if change != "" {
+			changes = append(changes, change)
+		}
 	}
 	if key != nil {
 		change, err := reconcileWorkerKey(base, realm, token, c, *key)

@@ -22,9 +22,8 @@ import (
 // which the gateway names the worker by — the same; and whether a revoke
 // refuses the next sign-in.
 //
-// Run as TestIdentitySyncLive is: by CI's "Launcher Tests (Go, Keycloak)" job
-// against the Keycloak the launcher starts (internal/launcher/scripts/keycloak-image.sh), and
-// skipped elsewhere unless XYNOLOG_LIVE_KEYCLOAK names one.
+// Skipped unless XYNOLOG_LIVE_KEYCLOAK names a Keycloak; run it as
+// TestIdentitySyncLive's comment says.
 //
 // It creates its own realm and deletes it, so no knowledge base's realm is
 // touched.
@@ -81,8 +80,11 @@ func TestWorkerGrantLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the granted worker's sign-in: %v", err)
 	}
-	if f, bad := checkServiceAccountClaims("worker", claims, audience); bad {
-		t.Fatalf("the granted worker's token: %s", f)
+	if findings := checkServiceAccountClaims("worker", claims, audience); len(findings) > 0 {
+		t.Fatalf("the granted worker's token: %v", findings)
+	}
+	if claims[nameClaim] != workerClientID(label) {
+		t.Fatalf("the granted worker is called %#v, want %s", claims[nameClaim], workerClientID(label))
 	}
 	subject, _ := claims["sub"].(string)
 	if subject == "" {

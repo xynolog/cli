@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // The start's realm, against the stub admin: what is asserted is the
@@ -30,9 +32,9 @@ func TestARealmKeycloakDoesNotHoldIsCreatedFromItsDocument(t *testing.T) {
 	}
 }
 
-// A held realm needs no admin: the login is never asked for, so a stack whose
-// admin password no longer matches its database still starts.
-func TestARealmKeycloakHoldsIsLeftAsItIs(t *testing.T) {
+// Whether a realm is held takes no admin login, and one that is held is not
+// created again.
+func TestARealmKeycloakHoldsIsNotCreatedAgain(t *testing.T) {
 	s := newStubAdmin(t, "example.test-kb", nil)
 	s.badLogin = true
 	created, err := ensureRealm(s.srv.URL, "example.test-kb", "wrong", []byte("{}"))
@@ -61,6 +63,73 @@ func TestARealmThatCannotBeCreatedSaysWhy(t *testing.T) {
 	if len(s.realmDocs) != 0 {
 		t.Fatal("a refused create recorded a realm")
 	}
+}
+
+// updatedAtAStart brings the accounts of the realm s holds up to date as a
+// start does, and answers what the start could do, whether it goes on, and
+// what it said.
+func updatedAtAStart(t *testing.T, s *stubAdmin) (access realmAccess, ok bool, said string) {
+	t.Helper()
+	stdout, stderr := harness.CaptureOutput(t, func() {
+		access, ok = (&liveExec{u: NewUI(false)}).updateAccounts(s.srv.URL, "xynolog", "pw", "xynolog-gateway", testAccounts())
+	})
+	return access, ok, stdout + stderr
+}
+
+// A start brings the accounts of a realm it finds up to date, and says each
+// thing it changed.
+func TestAStartSaysWhatItChangedOnTheRealmsAccounts(t *testing.T) {
+	reps := allAccountReps()
+	reps[len(reps)-1] = olderWorker(reps[len(reps)-1])
+	s := newStubAdmin(t, "xynolog", append(reps[1:], olderWorker(workerRep("alice", anotherWorkerKey(t)))))
+
+	access, ok, said := updatedAtAStart(t, s)
+	if !ok || access != realmOpened {
+		t.Fatalf("access %v, going on %v; want a realm brought up to date\n%s", access, ok, said)
+	}
+	harness.MustContainAll(t, "the start", said,
+		"Realm xynolog: created "+serviceClientID(secretClients[0]),
+		`Realm xynolog: updated xynolog-worker-local: roles now ["xynolog-worker"] (was ["xynolog-service","xynolog-worker"]); name added ("xynolog-worker-local")`,
+		"Realm xynolog: updated xynolog-worker-alice: roles now")
+}
+
+// A start that finds every account right writes nothing and says nothing.
+func TestAStartWithNothingToChangeSaysNothing(t *testing.T) {
+	s := newStubAdmin(t, "xynolog", allAccountReps())
+	access, ok, said := updatedAtAStart(t, s)
+	if !ok || access != realmOpened {
+		t.Fatalf("access %v, going on %v; want a realm looked at", access, ok)
+	}
+	if said != "" || len(s.writes()) != 0 {
+		t.Errorf("a start with nothing to change said %q and wrote %v", said, s.writes())
+	}
+}
+
+// The admin refusing the login is no reason to stop: whether the accounts are
+// right is what the check asks next. The start says it did not look at them,
+// and why.
+func TestAStartTheAdminRefusesGoesOnToTheCheck(t *testing.T) {
+	s := newStubAdmin(t, "xynolog", allAccountReps())
+	s.badLogin = true
+	access, ok, said := updatedAtAStart(t, s)
+	if !ok || access != realmClosed {
+		t.Fatalf("access %v, going on %v; want the start going on without the admin", access, ok)
+	}
+	harness.MustContainAll(t, "the start", said, "Realm xynolog", "Invalid user credentials", "KC_BOOTSTRAP_ADMIN_PASSWORD")
+}
+
+// An admin that lets the start in and refuses the change leaves the accounts
+// half done, and the start stops there.
+func TestAStartWhoseChangeIsRefusedStops(t *testing.T) {
+	reps := allAccountReps()
+	reps[len(reps)-1] = olderWorker(reps[len(reps)-1])
+	s := newStubAdmin(t, "xynolog", reps)
+	s.refuseWrites = true
+	_, ok, said := updatedAtAStart(t, s)
+	if ok {
+		t.Fatalf("the start went on with an account it could not change:\n%s", said)
+	}
+	harness.MustContainAll(t, "the start", said, "Realm xynolog", "updating xynolog-worker-local: roles: HTTP 403")
 }
 
 // Keycloak's other answers. A realm created between the ask and the create is

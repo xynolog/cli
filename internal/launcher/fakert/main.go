@@ -726,13 +726,6 @@ func writeRemoteKB(w io.Writer, withGit bool) error {
 	return gz.Close()
 }
 
-// realmFile: where FAKERT_DIR keeps the realm a Keycloak container holds,
-// one file per realm, which outlives the container as a realm outlives
-// Keycloak in its database.
-func realmFile(container, realm string) string {
-	return filepath.Join(os.Getenv("FAKERT_DIR"), "realm-"+container+"-"+realm+".json")
-}
-
 // adminRecord logs one write to a container's admin API — Keycloak's realms,
 // Qdrant's collections — to admin-<container>.log, as the method, the
 // collection and what in it was written.
@@ -746,62 +739,6 @@ func adminRecord(container, write string) error {
 		err = closeErr
 	}
 	return err
-}
-
-// createRealm keeps the realm document POSTed to a Keycloak container's admin
-// API (realmFile): a realm it then serves beside every other it holds. Each
-// create is logged (adminRecord). A realm it holds already is 409, as
-// Keycloak answers.
-func createRealm(container string, body io.Reader) (int, error) {
-	if os.Getenv("FAKERT_DIR") == "" {
-		return 0, errors.New("no FAKERT_DIR keeps the realms this issuer holds")
-	}
-	b, err := io.ReadAll(body)
-	if err != nil {
-		return 0, err
-	}
-	var doc struct {
-		Realm string `json:"realm"`
-	}
-	if json.Unmarshal(b, &doc) != nil || doc.Realm == "" {
-		return http.StatusBadRequest, nil
-	}
-	if realmHeld(container, doc.Realm) {
-		return http.StatusConflict, nil
-	}
-	if err := adminRecord(container, "POST /admin/realms "+doc.Realm); err != nil {
-		return 0, err
-	}
-	if err := os.WriteFile(realmFile(container, doc.Realm), b, 0o644); err != nil {
-		return 0, err
-	}
-	return http.StatusCreated, nil
-}
-
-// deleteRealm drops a realm a Keycloak container holds, as its admin API's
-// DELETE does: 204, and 404 for one it does not hold. Each delete is logged
-// (adminRecord).
-func deleteRealm(container, realm string) (int, error) {
-	if os.Getenv("FAKERT_DIR") == "" {
-		return 0, errors.New("no FAKERT_DIR keeps the realms this issuer holds")
-	}
-	if !realmHeld(container, realm) {
-		return http.StatusNotFound, nil
-	}
-	if err := adminRecord(container, "DELETE /admin/realms "+realm); err != nil {
-		return 0, err
-	}
-	if err := os.Remove(realmFile(container, realm)); err != nil {
-		return 0, err
-	}
-	return http.StatusNoContent, nil
-}
-
-// realmHeld: whether a Keycloak container holds realm, as its admin API
-// created it.
-func realmHeld(container, realm string) bool {
-	_, err := os.Stat(realmFile(container, realm))
-	return err == nil
 }
 
 // collectionFile: where FAKERT_DIR keeps a collection a Qdrant container
@@ -844,44 +781,6 @@ func deleteCollection(container, name string) (int, error) {
 		return 0, err
 	}
 	return http.StatusOK, nil
-}
-
-// realmAudiences: the audiences realm, at the Keycloak container, gives
-// client's tokens, one per audience mapper on it, and whether the realm holds
-// the client at all.
-func realmAudiences(container, realm, client string) ([]string, bool, error) {
-	if os.Getenv("FAKERT_DIR") == "" {
-		return nil, false, errors.New("no FAKERT_DIR holds the realms this issuer serves")
-	}
-	b, err := os.ReadFile(realmFile(container, realm))
-	if err != nil {
-		return nil, false, fmt.Errorf("%s holds no realm %s: %v", container, realm, err)
-	}
-	var doc struct {
-		Clients []struct {
-			ClientID string `json:"clientId"`
-			Mappers  []struct {
-				Mapper string            `json:"protocolMapper"`
-				Config map[string]string `json:"config"`
-			} `json:"protocolMappers"`
-		} `json:"clients"`
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		return nil, false, fmt.Errorf("the realm %s, at %s: %v", realm, container, err)
-	}
-	for _, c := range doc.Clients {
-		if c.ClientID != client {
-			continue
-		}
-		var auds []string
-		for _, m := range c.Mappers {
-			if m.Mapper == "oidc-audience-mapper" {
-				auds = append(auds, m.Config["included.custom.audience"])
-			}
-		}
-		return auds, true, nil
-	}
-	return nil, false, nil
 }
 
 // recordContainerEnv writes FAKERT_DIR/env-<name>: the environment the
@@ -2642,47 +2541,35 @@ func serveOn(container string, routes func(string) bool, listeners []net.Listene
 					w.WriteHeader(status)
 					_ = json.NewEncoder(w).Encode(body)
 				}
-				// Keycloak's own admin, as far as a start creating its realm
-				// and a clean deleting it need it: the bootstrap admin's
-				// password grant at the master realm, checked against the
-				// password the container was run with, the create
-				// (createRealm), and the delete (deleteRealm).
-				if gone, ok := strings.CutPrefix(r.URL.Path, "/admin/realms/"); ok && product(container) == "keycloak" && r.Method == http.MethodDelete && !strings.Contains(gone, "/") {
+				// Keycloak's own admin: the bootstrap admin's password grant
+				// at the master realm, checked against the password the
+				// container was run with, and what its token opens
+				// (realmAdmin).
+				if below, ok := strings.CutPrefix(r.URL.Path, "/admin/realms"); ok && product(container) == "keycloak" {
 					if r.Header.Get("Authorization") != "Bearer "+fakeAdminToken {
 						w.WriteHeader(http.StatusUnauthorized)
 						return
 					}
-					status, err := deleteRealm(container, gone)
+					status, answer, err := realmAdmin(container, r.Method, below, r.Body)
 					if err != nil {
 						http.Error(w, "fakert: "+err.Error(), http.StatusInternalServerError)
 						return
 					}
-					w.WriteHeader(status)
-					return
-				}
-				if product(container) == "keycloak" && r.Method == http.MethodPost {
-					switch r.URL.Path {
-					case "/realms/master/protocol/openid-connect/token":
-						_ = r.ParseForm()
-						if want := containerEnv(container, "KC_BOOTSTRAP_ADMIN_PASSWORD"); want == "" || r.PostForm.Get("password") != want {
-							jsonOut(400, map[string]any{"error": "invalid_grant", "error_description": "Invalid user credentials"})
-							return
-						}
-						jsonOut(200, map[string]any{"access_token": fakeAdminToken, "expires_in": 60})
-						return
-					case "/admin/realms":
-						if r.Header.Get("Authorization") != "Bearer "+fakeAdminToken {
-							w.WriteHeader(http.StatusUnauthorized)
-							return
-						}
-						status, err := createRealm(container, r.Body)
-						if err != nil {
-							http.Error(w, "fakert: "+err.Error(), http.StatusInternalServerError)
-							return
-						}
+					if answer == nil {
 						w.WriteHeader(status)
 						return
 					}
+					jsonOut(status, answer)
+					return
+				}
+				if r.URL.Path == "/realms/master/protocol/openid-connect/token" && product(container) == "keycloak" && r.Method == http.MethodPost {
+					_ = r.ParseForm()
+					if want := containerEnv(container, "KC_BOOTSTRAP_ADMIN_PASSWORD"); want == "" || r.PostForm.Get("password") != want {
+						jsonOut(400, map[string]any{"error": "invalid_grant", "error_description": "Invalid user credentials"})
+						return
+					}
+					jsonOut(200, map[string]any{"access_token": fakeAdminToken, "expires_in": 60})
+					return
 				}
 				// Qdrant's collections, as far as a start keeping the shared
 				// Qdrant and a clean deleting a knowledge base's need them:
@@ -2847,15 +2734,9 @@ func serveOn(container string, routes func(string) bool, listeners []net.Listene
 						})
 					case "client_credentials":
 						// A service account proving who it is, for the start's
-						// identity preflight. The claims are the two the
-						// launcher checks — a FLAT `roles` array and an `aud`
-						// carrying the knowledge base's resource identity —
-						// in the array form a real Keycloak emits, "account"
-						// included.
-						//
-						// The audience is the one the realm this issuer
-						// holds gives the client, as a Keycloak's is: two
-						// issuers of two knowledge bases each stamp their own.
+						// identity preflight. Its token says what the realm
+						// this issuer holds has the client's mappers say, as a
+						// Keycloak's does (clientClaims).
 						client := grantingClient(r.PostForm)
 						if dir := os.Getenv("FAKERT_DIR"); dir != "" {
 							_ = os.WriteFile(filepath.Join(dir, "client-credentials.txt"),
@@ -2882,34 +2763,18 @@ func serveOn(container string, routes func(string) bool, listeners []net.Listene
 								}
 							}
 						}
-						auds, known, err := realmAudiences(container, realm, client)
+						claims, held, err := clientClaims(container, realm, client)
 						if err != nil {
 							http.Error(w, "fakert: "+err.Error(), http.StatusInternalServerError)
 							return
 						}
-						if !known {
+						if !held {
 							jsonOut(401, map[string]any{"error": "invalid_client"})
 							return
 						}
-						// Every service client carries the service role; the worker
-						// client ALSO carries the worker role, mirroring the realm's
-						// grant, by which the dispatcher admits its claims. Held to
-						// the same literal by lint:service-role.
-						roles := []string{"xynolog-service"}
-						if client == "xynolog-worker-local" {
-							roles = append(roles, "xynolog-worker")
-						}
-						// Every service's account is an agent's, as the realm
-						// marks it. Held to the launcher's by lint:service-role.
-						kindClaim, agentKind := "kind", "agent"
 						jsonOut(200, map[string]any{
-							"access_token": unsignedJWT(map[string]any{
-								"roles":   roles,
-								"aud":     append(auds, "account"),
-								"azp":     client,
-								kindClaim: agentKind,
-							}),
-							"token_type": "Bearer", "expires_in": 300,
+							"access_token": unsignedJWT(claims),
+							"token_type":   "Bearer", "expires_in": 300,
 						})
 					case "refresh_token":
 						if r.PostForm.Get("refresh_token") != "fake-refresh-token" {

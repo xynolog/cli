@@ -18,8 +18,8 @@ import (
 // makes is one the start's own preflight admits, and whether the clean's
 // delete removes it.
 //
-// CI's "Launcher Tests (Go, Keycloak)" job runs it beside TestIdentitySyncLive,
-// and fails if it skips. Run it as that test's comment says.
+// Skipped unless XYNOLOG_LIVE_KEYCLOAK names a Keycloak; run it as
+// TestIdentitySyncLive's comment says.
 func TestStartCreatesTheRealmLive(t *testing.T) {
 	base := os.Getenv("XYNOLOG_LIVE_KEYCLOAK")
 	pw := os.Getenv("KC_BOOTSTRAP_ADMIN_PASSWORD")
@@ -50,11 +50,12 @@ func TestStartCreatesTheRealmLive(t *testing.T) {
 
 	// 2. The realm admits every service and the people's clients, as the
 	//    start's preflight asks it to, and mints for the lifespan it was given.
-	issuer, _ := liveTokenEndpoint(t, base, realm)
+	issuer, tokenEndpoint := liveTokenEndpoint(t, base, realm)
 	findings, lifespan := verifyServiceAccounts(issuer, audience, testAccounts())
 	if len(findings) > 0 {
 		t.Fatalf("the created realm does not admit the services: %v", findings)
 	}
+	liveWorkerClaims(t, issuer, tokenEndpoint, localWorkerLabel, testWorkerKey(), audience)
 	if lifespan != keycloakAccessTokenLifespan {
 		t.Fatalf("the created realm mints tokens that live %ds, want %ds", lifespan, keycloakAccessTokenLifespan)
 	}
@@ -93,8 +94,8 @@ func TestStartCreatesTheRealmLive(t *testing.T) {
 		t.Fatalf("the created realm's user profile is not the one the realm states:\n got %v\nwant %v", stored, want)
 	}
 
-	// 4. A realm Keycloak holds is left as it is, and asking needs no admin:
-	//    a wrong password changes nothing.
+	// 4. A realm Keycloak holds is not created again, and asking needs no
+	//    admin: a wrong password changes nothing.
 	created, err = ensureRealm(base, realm, "not-the-admin-password", doc)
 	if err != nil {
 		t.Fatalf("asking for a held realm: %v", err)

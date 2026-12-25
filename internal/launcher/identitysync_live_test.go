@@ -2,10 +2,13 @@ package launcher
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -24,18 +27,17 @@ import (
 // `realm_access.roles` fails every service-to-service call while the realm
 // looks correct in the console.
 //
-// CI's "Launcher Tests (Go, Keycloak)" job runs it, with TestWorkerGrantLive
-// and TestStartCreatesTheRealmLive, against the Keycloak the launcher starts
-// (internal/launcher/scripts/keycloak-image.sh), and fails if any of them
-// skips. Elsewhere it is skipped unless XYNOLOG_LIVE_KEYCLOAK
-// names a base URL. Run it against the shared Keycloak with the admin
-// password the launcher keeps for the machine:
+// It is skipped unless XYNOLOG_LIVE_KEYCLOAK names a Keycloak's base URL. Run
+// it, with the other live tests, against one started for them from the image
+// the launcher runs (internal/launcher/scripts/keycloak-image.sh), with an
+// admin password of its own:
 //
-//	XYNOLOG_LIVE_KEYCLOAK=http://localhost:8080 \
-//	KC_BOOTSTRAP_ADMIN_PASSWORD=$(cat "$HOME/Library/Application Support/xynolog/shared/keycloak-admin-password") \
-//	go -C internal/launcher test . -run 'Live$' -v
+//	docker run --rm --name live-keycloak -p 18080:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+//	  -e KC_BOOTSTRAP_ADMIN_PASSWORD=throwaway "$(internal/launcher/scripts/keycloak-image.sh)" start-dev
+//	XYNOLOG_LIVE_KEYCLOAK=http://localhost:18080 KC_BOOTSTRAP_ADMIN_PASSWORD=throwaway \
+//	  go test ./internal/launcher -run 'Live$' -v
 //
-// It creates its own realm and deletes it, so the KB's realm is never touched.
+// It creates its own realm and deletes it.
 func TestIdentitySyncLive(t *testing.T) {
 	base := os.Getenv("XYNOLOG_LIVE_KEYCLOAK")
 	pw := os.Getenv("KC_BOOTSTRAP_ADMIN_PASSWORD")
@@ -60,7 +62,7 @@ func TestIdentitySyncLive(t *testing.T) {
 	issuer, tokenEndpoint := liveTokenEndpoint(t, base, realm)
 
 	// 1. An empty realm gets every client.
-	rep, err := syncServiceClients(base, realm, "admin", pw, audience, testAccounts())
+	rep, err := syncRealm(base, realm, "admin", pw, audience, 0, 3000, testAccounts())
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -84,19 +86,13 @@ func TestIdentitySyncLive(t *testing.T) {
 	}
 
 	//    And for the worker, by the assertion the preflight signs: Keycloak
-	//    checks it with the key sync registered, and stamps the worker role.
-	worker, err := clientCredentialsClaims(tokenEndpoint,
-		xynolog.KeyCredential{Issuer: issuer, ClientID: serviceClientID("worker"), PrivateKey: testWorkerKey().signer})
-	if err != nil {
-		t.Fatalf("the worker's grant: %v — the client sync created does not take the worker key", err)
-	}
-	if f, bad := checkServiceAccountClaims("worker", worker, audience); bad {
-		t.Fatalf("the worker's token: %s", f)
-	}
+	//    checks it with the key sync registered, and stamps the worker's role
+	//    and name.
+	liveWorkerClaims(t, issuer, tokenEndpoint, localWorkerLabel, testWorkerKey(), audience)
 
 	// 3. Idempotent against a real realm, not just a stub — the worker's key
 	//    as Keycloak lists it back included.
-	rep2, err := syncServiceClients(base, realm, "admin", pw, audience, testAccounts())
+	rep2, err := syncRealm(base, realm, "admin", pw, audience, 0, 3000, testAccounts())
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
@@ -133,16 +129,137 @@ func TestIdentitySyncLive(t *testing.T) {
 	if claims := liveClientCredentials(t, issuer, tokenEndpoint, serviceClientID(svc), secretForTest(svc)); claims[kindClaim] != nil {
 		t.Fatalf("a token minted without the mapper still carries `%s`", kindClaim)
 	}
-	rep3, err := syncServiceClients(base, realm, "admin", pw, audience, testAccounts())
+	rep3, err := syncRealm(base, realm, "admin", pw, audience, 0, 3000, testAccounts())
 	if err != nil {
 		t.Fatalf("third sync: %v", err)
 	}
-	if len(rep3.updated) != 1 || !strings.Contains(rep3.updated[0], "kind mapper added") {
-		t.Fatalf("third run updated %v, want the kind mapper added to %s alone", rep3.updated, serviceClientID(svc))
+	if len(rep3.updated) != 1 || !strings.Contains(rep3.updated[0], "kind added") {
+		t.Fatalf("third run updated %v, want the kind added to %s alone", rep3.updated, serviceClientID(svc))
 	}
 	if claims := liveClientCredentials(t, issuer, tokenEndpoint, serviceClientID(svc), secretForTest(svc)); claims[kindClaim] != agentKind {
 		t.Fatalf("after sync, the token's `%s` is %#v, not %q", kindClaim, claims[kindClaim], agentKind)
 	}
+}
+
+// A realm from before a worker had its own role alone and a name, brought up to
+// date by a start, against a REAL Keycloak: whether it takes a mapper changed
+// in place, its type included, and one added; whether the next token then says
+// exactly what it must, whichever mapper said otherwise; and whether the
+// account is the one it was, since the record names a worker by its subject.
+func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
+	base := os.Getenv("XYNOLOG_LIVE_KEYCLOAK")
+	pw := os.Getenv("KC_BOOTSTRAP_ADMIN_PASSWORD")
+	if base == "" || pw == "" {
+		t.Skip("set XYNOLOG_LIVE_KEYCLOAK and KC_BOOTSTRAP_ADMIN_PASSWORD to run")
+	}
+	base = strings.TrimSuffix(base, "/")
+	const realm = "xynolog-oldertest"
+	const audience = "did:web:example.test:oldertest"
+	const both = `["xynolog-service","xynolog-worker"]`
+
+	// The realm an older launcher made: the document today's renders, its
+	// worker's token carrying both roles and no name. Beside it, workers let in
+	// by hand, whose tokens get the services' role by other ways: a mapper of
+	// another name and type, and a second mapper beside the launcher's own.
+	var doc map[string]any
+	if err := json.Unmarshal(keycloakRealmJSON(realm, audience, 3000, keycloakAccessTokenLifespan, testAccounts()), &doc); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]workerKey{localWorkerLabel: testWorkerKey()}
+	granted := func(label string, change func(map[string]any) map[string]any) {
+		private, err := rsa.GenerateKey(rand.Reader, workerKeyBits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if keys[label], err = workerKeyOf(private); err != nil {
+			t.Fatal(err)
+		}
+		rep := olderWorker(asListed(workerClient(label, keys[label].registeredKey, audience)))
+		doc["clients"] = append(doc["clients"].([]any), change(rep))
+	}
+	clients := doc["clients"].([]any)
+	olderWorker(clients[len(clients)-1].(map[string]any))
+	granted("same", func(rep map[string]any) map[string]any { return rep })
+	granted("typed", func(rep map[string]any) map[string]any {
+		rep = unstamped(rep, rolesClaim)
+		rep["protocolMappers"] = append(mappersOf(rep), map[string]any{"name": "mine", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-realm-role-mapper",
+			"config": map[string]any{"claim.name": rolesClaim, "multivalued": "true", "jsonType.label": "String", "access.token.claim": "true"}})
+		return rep
+	})
+	granted("doubled", func(rep map[string]any) map[string]any {
+		second := stampedClaim{"another", rolesClaim, both, "JSON"}.rendered()
+		rep["protocolMappers"] = append(mappersOf(restamped(rep, rolesClaim, `["xynolog-worker"]`)), second)
+		return rep
+	})
+
+	tok, err := adminToken(base, keycloakAdminUser, pw)
+	if err != nil {
+		t.Fatalf("admin token: %v", err)
+	}
+	liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) // leftovers from a failed run
+	if code := liveAdmin(t, tok, http.MethodPost, base+"/admin/realms", doc); code != http.StatusCreated {
+		t.Fatalf("creating the older realm: HTTP %d", code)
+	}
+	t.Cleanup(func() { liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) })
+	issuer, tokenEndpoint := liveTokenEndpoint(t, base, realm)
+
+	before := map[string]map[string]any{}
+	for label, k := range keys {
+		claims, err := clientCredentialsClaims(tokenEndpoint, xynolog.KeyCredential{Issuer: issuer, ClientID: workerClientID(label), PrivateKey: k.signer})
+		if err != nil {
+			t.Fatalf("%s's grant at the older realm: %v", label, err)
+		}
+		if claims[nameClaim] != nil {
+			t.Fatalf("%s has the name %v at the older realm", label, claims[nameClaim])
+		}
+		before[label] = claims
+	}
+	if findings := checkServiceAccountClaims("worker", before[localWorkerLabel], audience); len(findings) != 2 {
+		t.Fatalf("the older realm's worker: %v, want a role too many and no name", findings)
+	}
+
+	rep, err := reconcileAccounts(base, realm, tok, audience, testAccounts(), leaveWorkersKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.created) != 0 || len(rep.updated) != len(keys) {
+		t.Errorf("created %v and updated %v, want the %d workers updated", rep.created, rep.updated, len(keys))
+	}
+	for label, k := range keys {
+		claims := liveWorkerClaims(t, issuer, tokenEndpoint, label, k, audience)
+		if sub := claims["sub"]; sub == nil || sub != before[label]["sub"] {
+			t.Errorf("%s's subject is %v, and was %v: the record would take it for another worker", label, sub, before[label]["sub"])
+		}
+	}
+
+	rep, err = reconcileAccounts(base, realm, tok, audience, testAccounts(), leaveWorkersKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.created)+len(rep.updated) != 0 {
+		t.Errorf("the next start changed the realm again: created %v, updated %v", rep.created, rep.updated)
+	}
+}
+
+// liveWorkerClaims: what Keycloak mints for the worker admitted under label,
+// holding k. Fails unless the token carries the worker's role alone and calls
+// the worker by its client's id.
+func liveWorkerClaims(t *testing.T, issuer, tokenEndpoint, label string, k workerKey, audience string) map[string]any {
+	t.Helper()
+	claims, err := clientCredentialsClaims(tokenEndpoint, xynolog.KeyCredential{Issuer: issuer, ClientID: workerClientID(label), PrivateKey: k.signer})
+	if err != nil {
+		t.Fatalf("%s's grant: %v — its client does not take its key", workerClientID(label), err)
+	}
+	if findings := checkServiceAccountClaims("worker", claims, audience); len(findings) > 0 {
+		t.Errorf("%s's token: %v", workerClientID(label), findings)
+	}
+	if roles, want := claims[rolesClaim], []any{workerRole}; !reflect.DeepEqual(roles, want) {
+		t.Errorf("%s's token carries the roles %v, want %v", workerClientID(label), roles, want)
+	}
+	if claims[nameClaim] != workerClientID(label) {
+		t.Errorf("%s is called %#v", workerClientID(label), claims[nameClaim])
+	}
+	return claims
 }
 
 func liveAdmin(t *testing.T, token, method, url string, body map[string]any) int {

@@ -23,30 +23,36 @@ const identityUsage = `Usage: xynolog identity sync [--root <path>] [--config <n
        xynolog identity revoke <label> [--root <path>] [--config <name>]
 
 sync
-  Reconcile a running realm against what this knowledge base needs: the
-  service-account clients and the roles their tokens carry, the loopback
-  redirect URIs that let the Browser move port, the implicit flow (off), and
-  the access-token lifetime.
+  Reconcile a running realm against what this knowledge base needs. A realm is
+  created by its FIRST start and never again, so one that predates a change
+  goes on as it was made until it is reconciled:
 
-  A realm is created by its FIRST start and never again, so a deployment that
-  predates a service simply does not have that service's client — and one that
-  predates a role still stamps the old roles on that client's token — and
-  ` + "`xynolog start`" + ` refuses, correctly, rather than starting processes
-  that cannot authenticate, or a worker that can never claim a job. This adds
-  and updates what its creation would have rendered.
+    the accounts of the services, of this machine's worker, and of every
+    worker let in by ` + "`identity grant`" + `: a client the realm lacks is created,
+    and each token comes to say what it must. A service's carries the
+    services' role, a worker's carries its own role alone and what the worker
+    is called.
 
-  It reconciles CONFIGURATION ONLY. It creates clients, updates an existing
-  client's roles and kind mappers and the worker's client's key — this
-  machine's, which ` + "`xynolog worker key`" + ` prints — and changes nothing
-  else: no secret is touched, and no accounts are read, written or deleted, so
-  it is safe to run against a realm with real users. It is idempotent — run
-  it again to confirm it worked.
+    the key of this machine's worker, which ` + "`xynolog worker key`" + ` prints. Where
+    the realm holds another, this takes the account from the worker that has it.
+
+    the loopback redirect URIs and web origins that let the Browser move port,
+    the implicit flow (off), and the access-token lifetime.
+
+  Every ` + "`xynolog start`" + ` does the first by itself. The other two are this
+  command's alone.
+
+  It reconciles CONFIGURATION ONLY: no secret is touched, no client is deleted,
+  and no person's account is read or changed, so it is safe to run against a
+  realm with real users. It is idempotent — run it again to confirm it worked.
+  A token already issued says what it said until it expires, within the realm's
+  access-token lifetime.
 
 grant
   Admit a worker someone else runs, by its key: the public half that
   ` + "`xynolog worker key`" + ` prints on the worker's machine, as a JWK Set or
   a PEM, in <file>. It creates one client, xynolog-worker-<label>, that proves
-  itself with that key and carries the worker's roles, and prints what the
+  itself with that key and carries a worker's role, and prints what the
   worker's owner needs: this knowledge base's domain, its client id, and where
   the gateway is, which names the issuer to sign in at, and the one
   ` + "`xynolog worker kb add`" + ` line that adds this knowledge base to their
@@ -257,7 +263,8 @@ func identitySync(u *UI, args []string) int {
 	}
 	u.Ok("identity — %d created, %d updated, %d already correct",
 		len(rep.created), len(rep.updated), len(rep.present))
-	fmt.Fprintln(os.Stderr, "  Run `xynolog start` again; the preflight will now find what it was missing.")
+	fmt.Fprintf(os.Stderr, "  A token already issued says what it said until it expires, within %d seconds.\n", r.rp.AccessTokenLifespan)
+	fmt.Fprintln(os.Stderr, "  If a start was refused, run `xynolog start` again.")
 	return 0
 }
 
