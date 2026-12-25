@@ -347,6 +347,9 @@ func followedWorkers(u *UI, src logSource, st *StackState, service, named string
 	ss := LoadStackSet()
 	var out []followed
 	if named != "" {
+		if refuseUnnamedWorker(u, ss) {
+			return nil, false
+		}
 		container := workerContainer(named)
 		if ss.Shared[container] == nil {
 			workers, ok := machineWorkerList(u)

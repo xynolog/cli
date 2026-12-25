@@ -249,6 +249,9 @@ func stopSharedGroup(u *UI, g serviceGroup, root string, dryRun bool) int {
 // every installed runtime. It stays on where it is on.
 func stopWorker(u *UI, name string, dryRun bool) int {
 	ss, container := LoadStackSet(), workerContainer(name)
+	if refuseUnnamedWorker(u, ss) {
+		return 1
+	}
 	if ss.Shared[container] == nil {
 		workers, ok := machineWorkerList(u)
 		if !ok {

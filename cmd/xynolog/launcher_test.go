@@ -10496,6 +10496,98 @@ func TestAWorkerSwitchedOffWhoseAccountCannotBeLockedFails(t *testing.T) {
 	}
 }
 
+// olderWorkerRuns makes of the machine s started what a launcher that ran one
+// worker leaves: its container and the record of it have no worker's name, the
+// stack's own record names it among what serves the stack, and nothing says
+// which worker serves what.
+func olderWorkerRuns(t *testing.T, s *scenario) {
+	t.Helper()
+	text, err := os.ReadFile(statePathFor(s.home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept map[string]any
+	if err := json.Unmarshal(text, &kept); err != nil {
+		t.Fatal(err)
+	}
+	shared := kept["shared"].(map[string]any)
+	worker, recorded := shared["xynolog-worker-local"].(map[string]any)
+	if !recorded {
+		t.Fatalf("no record of the worker to make an older one of:\n%s", text)
+	}
+	delete(shared, "xynolog-worker-local")
+	worker["container"], worker["id"] = "xynolog-worker", "fid-xynolog-worker"
+	shared["xynolog-worker"] = worker
+	for _, stack := range kept["stacks"].(map[string]any) {
+		stack.(map[string]any)["services"].(map[string]any)["worker"] = map[string]any{
+			"container": "xynolog-worker", "provided": "shared", "endpoint": worker["endpoint"], "driver": "xynolog"}
+	}
+	if text, err = json.Marshal(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePathFor(s.home), text, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(sharedStateFor(s.home), "workers.json")); err != nil {
+		t.Fatal(err)
+	}
+	s.extraEnv = append(s.extraEnv, "FAKERT_STATE_worker=running")
+}
+
+// The one worker an older launcher ran has no name. It is reported, followed
+// and stopped as what it is, and a start of the stack, or of its workers,
+// replaces it by those that are on. Until then a command of one worker by its
+// name is refused, and nothing is changed: the older one serves for `local`,
+// and would go on beside it or in its place.
+func TestTheWorkerAnOlderLauncherLeftIsReplacedByAStart(t *testing.T) {
+	const older = "rm fid-xynolog-worker\n"
+	left := func(t *testing.T) *scenario {
+		t.Helper()
+		s := newScenario(t, "container")
+		mustRun(t, s, "start")
+		olderWorkerRuns(t, s)
+		return s
+	}
+
+	t.Run("read and refused", func(t *testing.T) {
+		s := left(t)
+		said, _ := mustRun(t, s, "status")
+		mustContain(t, "status", statusLine(t, said, "worker"), "✓", ":24100/health")
+		_, argv := mustRun(t, s, "logs", "--service", "worker")
+		mustContain(t, "logs --service worker", argv, "logs --follow fid-xynolog-worker\n")
+		for _, args := range [][]string{
+			{"start", "--worker", "local"}, {"stop", "--worker", "local"}, {"logs", "--worker", "local"},
+			{"worker", "kb", "remove", "--worker", "local"},
+		} {
+			said, argv := mustRefuse(t, s, args...)
+			mustContain(t, strings.Join(args, " "), said, "the one an older launcher ran", "xynolog start")
+			mustNotContain(t, strings.Join(args, " "), argv, "run -d", " stop ", " rm ")
+		}
+		if workerAccountOf(t, s, "local")["enabled"] == false {
+			t.Error("a refused command locked its account")
+		}
+	})
+	t.Run("stop", func(t *testing.T) {
+		_, argv := mustRun(t, left(t), "stop")
+		mustContain(t, "stop", argv, older, "lsof -nP -iTCP:24100")
+	})
+	for _, args := range [][]string{{"start"}, {"start", "--service", "worker"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			s := left(t)
+			_, argv := mustRun(t, s, args...)
+			gone, runs := strings.Index(argv, older), strings.Index(argv, "run -d --name xynolog-worker-local")
+			if gone < 0 || runs < gone {
+				t.Errorf("want it removed, and then local run:\n%s", argv)
+			}
+			records := readSharedRecords(t, s).Shared
+			if records["xynolog-worker"] != nil || records["xynolog-worker-local"] == nil {
+				t.Errorf("the machine's records are %v, want local's and not the older one", slices.Sorted(maps.Keys(records)))
+			}
+			mustRun(t, s, "stop", "--worker", "local")
+		})
+	}
+}
+
 // At a knowledge base whose issuer somebody else runs, a worker switched off
 // stops, and its account is said to be theirs to lock: the launcher has no part
 // in that issuer, and does not have to reach it.

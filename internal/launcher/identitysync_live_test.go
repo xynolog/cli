@@ -319,12 +319,15 @@ func TestAWorkerSwitchedOffIsLockedLive(t *testing.T) {
 	}
 	liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)
 
+	if _, err := createUser(base, realm, tok, "ada@example.test", "a-password-for-ada", true); err != nil {
+		t.Fatal(err)
+	}
 	people, err := listRealmUsers(base, realm, tok)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(people) != 0 {
-		t.Errorf("the realm's people are %v, want none: it has only services and workers", people)
+	if len(people) != 1 || people[0].email != "ada@example.test" {
+		t.Errorf("the realm's people are %v, want Ada alone: its other accounts are services' and workers'", people)
 	}
 }
 

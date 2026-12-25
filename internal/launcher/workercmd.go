@@ -287,6 +287,19 @@ func changeWorkerPool(edit func(text []byte) ([]byte, error)) error {
 	return err
 }
 
+// refuseUnnamedWorker: whether the record names a worker with no name, the one
+// a launcher that ran one worker for every knowledge base started, so a command
+// that is of one worker by its name is refused, and it was said. A start of a
+// stack replaces it by the workers that are on.
+func refuseUnnamedWorker(u *UI, ss *StackSet) bool {
+	if ss.Shared[workerContainer("")] == nil {
+		return false
+	}
+	u.Fail("The worker here is the one an older launcher ran, which has no name, so nothing can be done with one worker yet.")
+	fmt.Fprintln(os.Stderr, "  A start of the knowledge base replaces it:  xynolog start")
+	return true
+}
+
 // listedWorker: the worker name as machineWorkerList has it.
 func listedWorker(u *UI, name string) (api.MachineWorker, bool) {
 	workers, ok := machineWorkerList(u)

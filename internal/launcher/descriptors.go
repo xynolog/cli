@@ -532,7 +532,11 @@ func stackPortNeeds(role string) []portNeed {
 
 // workerContainer: the container of the worker name.
 func workerContainer(name string) string {
-	return xynologDescriptor("worker").machineContainer() + "-" + name
+	unnamed := xynologDescriptor("worker").machineContainer()
+	if name == "" {
+		return unnamed
+	}
+	return unnamed + "-" + name
 }
 
 // workerContainers: the container of every worker ss records, by name.
@@ -550,8 +554,8 @@ func workerContainers(ss *StackSet) []string {
 // workerIn: the worker whose container name is; "" for a container that is no
 // worker's.
 func workerIn(name string) string {
-	worker, _ := strings.CutPrefix(name, workerContainer(""))
-	if worker == name {
+	worker, named := strings.CutPrefix(name, workerContainer("")+"-")
+	if !named {
 		return ""
 	}
 	return worker

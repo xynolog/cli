@@ -621,7 +621,9 @@ func flowWorkers(x executor, fc flowCtx, addr string, otel []string) int {
 			continue
 		}
 		x.note("worker %s: serves no knowledge base — stop/rm %s wherever its record says it runs", name, container)
-		if x.stopShared(container, x.sharedRecord(container)) {
+		// Its port may be the next one's: a worker with no name had `local`'s.
+		if rec := x.sharedRecord(container); x.stopShared(container, rec) {
+			x.settle(rec.Ports...)
 			x.say(sayOK, "%s — serves no knowledge base; stopped", container)
 		}
 		x.forgetShared(container)
