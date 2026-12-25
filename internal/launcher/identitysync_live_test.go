@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -238,6 +239,92 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 	}
 	if len(rep.created)+len(rep.updated) != 0 {
 		t.Errorf("the next start changed the realm again: created %v, updated %v", rep.created, rep.updated)
+	}
+}
+
+// A worker switched off at a knowledge base, against a REAL Keycloak: whether
+// its account is then refused a token by the key that opened it, and whether the
+// one it gets when it is on again names the same subject, by which the record
+// knows its past work. Another worker's account is untouched by it, one that
+// another machine's key opens is not taken, and no worker is among the people.
+func TestAWorkerSwitchedOffIsLockedLive(t *testing.T) {
+	base := os.Getenv("XYNOLOG_LIVE_KEYCLOAK")
+	pw := os.Getenv("KC_BOOTSTRAP_ADMIN_PASSWORD")
+	if base == "" || pw == "" {
+		t.Skip("set XYNOLOG_LIVE_KEYCLOAK and KC_BOOTSTRAP_ADMIN_PASSWORD to run")
+	}
+	base = strings.TrimSuffix(base, "/")
+	const realm = "xynolog-locktest"
+	const audience = "did:web:example.test:locktest"
+
+	cloud := anotherMachineWorker(t, "cloud", true)
+	accounts := func(cloudOn bool) realmAccounts {
+		a := testAccounts()
+		w := cloud
+		w.on = cloudOn
+		a.workers = append(a.workers, w)
+		return a
+	}
+	tok, err := adminToken(base, keycloakAdminUser, pw)
+	if err != nil {
+		t.Fatalf("admin token: %v", err)
+	}
+	liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) // leftovers from a failed run
+	t.Cleanup(func() { liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) })
+	if _, err := ensureRealm(base, realm, pw, keycloakRealmJSON(realm, audience, 3000, keycloakAccessTokenLifespan, testAccounts())); err != nil {
+		t.Fatal(err)
+	}
+	issuer, tokenEndpoint := liveTokenEndpoint(t, base, realm)
+	reconciled := func(a realmAccounts) syncReport {
+		t.Helper()
+		rep, err := reconcileAccounts(base, realm, tok, audience, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	if rep := reconciled(accounts(true)); !reflect.DeepEqual(rep.created, []string{workerClientID("cloud")}) {
+		t.Fatalf("created %v, want cloud's account alone", rep.created)
+	}
+	subject := liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)["sub"]
+	locals := liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)["sub"]
+	if subject == nil || subject == locals {
+		t.Fatalf("the two workers' subjects are %v and %v, want one each", subject, locals)
+	}
+
+	if rep := reconciled(accounts(false)); len(rep.updated) != 1 {
+		t.Errorf("switching cloud off updated %v, want its account alone", rep.updated)
+	}
+	if claims, err := clientCredentialsClaims(tokenEndpoint, xynolog.KeyCredential{Issuer: issuer, ClientID: workerClientID("cloud"), PrivateKey: cloud.key.signer}); err == nil {
+		t.Fatalf("a locked account was given a token: %v", claims)
+	}
+	if rep := reconciled(accounts(false)); len(rep.created)+len(rep.updated) != 0 {
+		t.Errorf("the next start changed the realm again: created %v, updated %v", rep.created, rep.updated)
+	}
+	if now := liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)["sub"]; now != locals {
+		t.Errorf("local's subject is %v, and was %v", now, locals)
+	}
+
+	reconciled(accounts(true))
+	if now := liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)["sub"]; now != subject {
+		t.Errorf("on again, cloud's subject is %v, and was %v: the record would take it for another worker", now, subject)
+	}
+
+	theirs := testAccounts()
+	theirs.workers = append(theirs.workers, anotherMachineWorker(t, "cloud", true))
+	var taken notOurs
+	if _, err := reconcileAccounts(base, realm, tok, audience, theirs); !errors.As(err, &taken) {
+		t.Errorf("another machine's cloud was given this one's account (%v)", err)
+	}
+	liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)
+
+	people, err := listRealmUsers(base, realm, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(people) != 0 {
+		t.Errorf("the realm's people are %v, want none: it has only services and workers", people)
 	}
 }
 

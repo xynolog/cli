@@ -9030,6 +9030,20 @@ func TestStopTwiceIsHonest(t *testing.T) {
 	}
 }
 
+// anotherMachinesKey: the public key, as PEM, of a worker somebody else runs.
+func anotherMachinesKey(t *testing.T) []byte {
+	t.Helper()
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
+
 // TestUnreadableStackRecordRefuses: a stack.json the launcher cannot read is
 // a REFUSAL at every command that consults it, not an empty stack set.
 //
@@ -9053,16 +9067,8 @@ func TestUnreadableStackRecordRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A grant reads its key before the record, so it is given one to read.
-	workerKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&workerKey.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	keyFile := filepath.Join(t.TempDir(), "worker.pem")
-	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o644); err != nil {
+	if err := os.WriteFile(keyFile, anotherMachinesKey(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

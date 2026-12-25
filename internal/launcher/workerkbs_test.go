@@ -66,9 +66,11 @@ func knownKB(t *testing.T, config string, started bool) string {
 }
 
 // workerOutput runs the worker verb and returns its exit code and what it
-// printed.
+// printed. It finds no container runtime: a removal stops the worker's
+// container under each there is, and this machine may run one of that name.
 func workerOutput(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
+	t.Setenv("PATH", t.TempDir())
 	var code int
 	stdout, stderr := harness.CaptureOutput(t, func() { code = Worker(args) })
 	return code, stdout, stderr

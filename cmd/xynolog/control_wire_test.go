@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
+	"github.com/xynolog/sdk/go/api"
 )
 
 // controlAPIVersion: the version the spec's ApiVersion.json fixes.
@@ -267,6 +270,132 @@ func TestControlDrivesALifecycleOverStdio(t *testing.T) {
 		}
 	}
 
+	if err := c.end(); err != nil {
+		t.Errorf("xynolog control ended with %v when its stdin closed, want exit 0", err)
+	}
+}
+
+// A client gives a machine its second worker over xynolog control's stdio, and
+// is told of the two apart everywhere: in the list, in the snapshot's rows, in
+// the logs. One worker is started and stopped by its name, a name taken is
+// refused as such, and another's worker is let in beside them and listed as
+// none of this machine's.
+func TestControlRunsTwoWorkers(t *testing.T) {
+	s := newScenario(t, "container")
+	s.extraEnv = append(s.extraEnv, "ANTHROPIC_API_KEY=test-key")
+	c := startControl(t, s)
+	here := map[string]any{"kind": "local", "root": s.kb}
+	answer := func(method string, params map[string]any, into any) {
+		t.Helper()
+		result, progress := c.call(method, params)
+		if err := json.Unmarshal(result, into); err != nil {
+			c.fail("%s answered %s: %v\nprogress: %v", method, result, err, progress)
+		}
+	}
+	refused := func(method string, params map[string]any) string {
+		t.Helper()
+		id := c.send(method, params)
+		read := c.readUntil(method, answerTo(id))
+		return refusedWith(t, read[len(read)-1])
+	}
+	on := func(workers []api.MachineWorker) string {
+		var said []string
+		for _, w := range workers {
+			for _, kb := range w.KnowledgeBases {
+				said = append(said, fmt.Sprintf("%s:%v", w.Name, kb.On))
+			}
+		}
+		return strings.Join(said, " ")
+	}
+	rows := func() map[string]bool {
+		t.Helper()
+		var snapshot api.StatusSnapshotResult
+		answer("status.snapshot", map[string]any{}, &snapshot)
+		healthy := map[string]bool{}
+		for _, row := range snapshot.Shared {
+			if row.Role == "worker" {
+				if row.Worker == nil {
+					t.Fatalf("a worker's row names no worker: %+v", row)
+				}
+				healthy[string(*row.Worker)] = row.Healthy
+			}
+		}
+		return healthy
+	}
+
+	c.call("stack.start", map[string]any{"runtime": "container", "target": here})
+	var added api.MachineWorker
+	answer("workers.add", map[string]any{"name": "cloud", "inference": "anthropic", "model": "claude-haiku-4-5"}, &added)
+	if added.Name != "cloud" || added.DefinedBy != api.MachineWorkerDefinedByMachine || on([]api.MachineWorker{added}) != "cloud:false" {
+		t.Errorf("workers.add answered %+v, want this machine's worker cloud, off at the knowledge base that has started", added)
+	}
+	if code := refused("workers.add", map[string]any{"name": "cloud", "inference": "anthropic"}); code != string(api.ControlErrorCodeWorkerNameTaken) {
+		t.Errorf("a second cloud was refused as %q", code)
+	}
+	if code := refused("workers.give", map[string]any{"name": "nobody", "target": here}); code != string(api.ControlErrorCodeUnknownWorker) {
+		t.Errorf("giving a worker there is none of was refused as %q", code)
+	}
+	if got := rows(); !maps.Equal(got, map[string]bool{"local": true}) {
+		t.Errorf("before cloud is given anything, the snapshot's workers are %v", got)
+	}
+
+	var given api.MachineWorker
+	answer("workers.give", map[string]any{"name": "cloud", "target": here}, &given)
+	if on([]api.MachineWorker{given}) != "cloud:true" {
+		t.Errorf("workers.give answered %+v, want cloud on", given)
+	}
+	if got := rows(); !maps.Equal(got, map[string]bool{"local": true, "cloud": true}) {
+		t.Errorf("with cloud given, the snapshot's workers are %v", got)
+	}
+
+	id := c.send("logs.follow", map[string]any{"target": here, "service": "worker"})
+	speaks := map[string]bool{}
+	for _, m := range c.readUntil("logs.follow", answerTo(id)) {
+		if m.Method != "notifications/log" {
+			continue
+		}
+		var line api.LogRecord
+		if err := json.Unmarshal(m.Params, &line); err != nil || line.Worker == nil {
+			t.Fatalf("a line of a worker's log names no worker: %s (%v)", m.Params, err)
+		}
+		speaks[string(*line.Worker)] = true
+	}
+	if !maps.Equal(speaks, map[string]bool{"local": true, "cloud": true}) {
+		t.Errorf("the workers' logs are of %v, want both", speaks)
+	}
+	if code := refused("logs.follow", map[string]any{"target": here, "service": "worker", "worker": "cloud"}); code != string(api.ControlErrorCodeInvalidRequest) {
+		t.Errorf("one worker and all of them at once was refused as %q", code)
+	}
+
+	c.call("stack.stop", map[string]any{"worker": "cloud"})
+	if got := rows(); got["cloud"] || !got["local"] {
+		t.Errorf("with cloud stopped, the snapshot's workers are %v", got)
+	}
+	c.call("stack.start", map[string]any{"target": here, "worker": "cloud"})
+	if got := rows(); !got["cloud"] || !got["local"] {
+		t.Errorf("with cloud started again, the snapshot's workers are %v", got)
+	}
+
+	var let api.IdentityWorkersListResult
+	c.call("identity.workers.grant", map[string]any{"target": here, "name": "studio", "key": string(anotherMachinesKey(t))})
+	answer("identity.workers.list", map[string]any{"target": here}, &let)
+	if len(let.Workers) != 1 || let.Workers[0].Name != "studio" {
+		t.Errorf("the workers other people run are %+v, want studio alone", let.Workers)
+	}
+	if code := refused("identity.workers.revoke", map[string]any{"target": here, "name": "cloud"}); code == "" {
+		t.Error("this machine's own worker was revoked as somebody else's")
+	}
+
+	var withdrawn api.MachineWorker
+	answer("workers.withdraw", map[string]any{"name": "cloud", "target": here}, &withdrawn)
+	if on([]api.MachineWorker{withdrawn}) != "cloud:false" {
+		t.Errorf("workers.withdraw answered %+v, want cloud off", withdrawn)
+	}
+	var remain api.WorkersListResult
+	answer("workers.remove", map[string]any{"name": "cloud"}, &remain)
+	if slices.ContainsFunc(remain.Workers, func(w api.MachineWorker) bool { return w.Name == "cloud" }) || remain.Workers[0].Name != "local" {
+		t.Errorf("without cloud, the workers are %+v", remain.Workers)
+	}
 	if err := c.end(); err != nil {
 		t.Errorf("xynolog control ended with %v when its stdin closed, want exit 0", err)
 	}
