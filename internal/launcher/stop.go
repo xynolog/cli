@@ -164,14 +164,14 @@ func containersServing(ss *StackSet, role string, blind *workerState) []string {
 }
 
 // workersOf: the container of each worker ss records, and, for a stop with no
-// record to go by, of each that blind, what is kept of the workers, has
-// serving a knowledge base.
+// record to go by, of each that can be here by blind, what is kept of the
+// workers.
 func workersOf(ss *StackSet, blind *workerState) []string {
 	names := workerContainers(ss)
 	if blind == nil {
 		return names
 	}
-	for _, worker := range workersInOrder(blind.Workers) {
+	for _, worker := range blind.canBeHere() {
 		if name := workerContainer(worker); !contains(names, name) {
 			names = append(names, name)
 		}
@@ -1087,9 +1087,9 @@ func recordedHandles(st *StackState, roles []string) []string {
 // stack's exact claims (the name-sweep path): every launcher-fiat role's and
 // the broker's, on the port block each knowledge base swept keeps, since a
 // stop with no record cannot know which of them the stack ran; then, when the
-// machine's containers were swept, the telemetry's and each kept worker's,
-// which a blind stop sweeps with no record of their ports. 3000 is absent: the
-// Browser's port is its document's, not the stack's to verify.
+// machine's containers were swept, the telemetry's and each worker's that can
+// be here, which a blind stop sweeps with no record of their ports. 3000 is
+// absent: the Browser's port is its document's, not the stack's to verify.
 func fiatPorts(keys []string, shared bool, blind *workerState) []int {
 	var needs []portNeed
 	for _, e := range loadRoots().Roots {
@@ -1106,7 +1106,7 @@ func fiatPorts(keys []string, shared bool, blind *workerState) []int {
 			needs = append(needs, stackPortNeeds(role)...)
 		}
 		if blind != nil {
-			for _, name := range workersInOrder(blind.Workers) {
+			for _, name := range blind.canBeHere() {
 				needs = append(needs, workerPortNeed(name, blind.port(name)))
 			}
 		}

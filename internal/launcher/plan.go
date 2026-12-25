@@ -674,7 +674,7 @@ func serviceImages(kb api.StackKnowledgeBaseSpec, index api.KnowledgeIndexSpec) 
 // realm the shared issuer keeps the knowledge base in: its key (rootKey), so
 // each knowledge base has a realm of its own. block is the knowledge base's
 // port block (portBlockOf). on is every worker that does its jobs
-// (workersHere), none for a plan no worker is asked of.
+// (workersAt), none for a plan no worker is asked of.
 func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDocument, realm string, block int, on []workerDefinition) (*launchPlan, error) {
 	kb, index, files := st.KnowledgeBase.Spec, st.KnowledgeIndex.Spec, st.Files
 	images, memory := serviceImages(kb, index)

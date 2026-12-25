@@ -707,8 +707,11 @@ func workerKeyVerb(u *UI, args []string) int {
 		u.Fail("Say whose key: --worker <name> (xynolog worker list).")
 		return 1
 	}
-	if _, ok := listedWorker(u, worker); !ok {
-		return 1
+	// `local` is every knowledge base's own, whether or not one has started.
+	if worker != localWorker {
+		if _, ok := listedWorker(u, worker); !ok {
+			return 1
+		}
 	}
 	k, ok := loadOrCreateWorkerKey(u, worker)
 	if !ok {

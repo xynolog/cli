@@ -266,6 +266,16 @@ func (s *workerState) displace(domain string, gatewayPort int) []string {
 	return displaced
 }
 
+// canBeHere: the workers that can run with nothing recorded of them: `local`,
+// which every knowledge base has, and each that serves one.
+func (s workerState) canBeHere() []string {
+	names := map[string]bool{localWorker: true}
+	for name := range s.Workers {
+		names[name] = true
+	}
+	return workersInOrder(names)
+}
+
 // port: where the worker name is published. `local` is where the catalog
 // places the worker; each other keeps the port it was given.
 func (s *workerState) port(name string) int {

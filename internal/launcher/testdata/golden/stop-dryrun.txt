@@ -60,13 +60,13 @@ docker rm xynolog-example.github.io-test-kb-nats
 # stop and remove each run instance under docker labelled org.xynolog.run=example.github.io-test-kb
 # remove staged configs: <temp-dir>/xynolog-config.example.github.io-test-kb.*
 # remove the run dirs runs left: <temp-dir>/xynolog-run.example.github.io-test-kb.*
-# stop the shared Worker:
-container stop xynolog-worker
-container rm xynolog-worker
-podman stop xynolog-worker
-podman rm xynolog-worker
-docker stop xynolog-worker
-docker rm xynolog-worker
+# stop the shared Worker local:
+container stop xynolog-worker-local
+container rm xynolog-worker-local
+podman stop xynolog-worker-local
+podman rm xynolog-worker-local
+docker stop xynolog-worker-local
+docker rm xynolog-worker-local
 # stop the shared Keycloak:
 container stop xynolog-keycloak
 container rm xynolog-keycloak

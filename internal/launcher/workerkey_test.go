@@ -188,7 +188,7 @@ func TestTheWorkerIsHandedItsKeyOffTheCommandLine(t *testing.T) {
 // a key set, or with --pem as a PEM with its key id beside it, and never the
 // private half.
 func TestTheWorkerVerbPrintsThePublicKey(t *testing.T) {
-	knownKB(t, "anthropic", true)
+	harness.Home(t)
 	if !sharedCustody().put(NewUI(true), custodyWorkerKey(localWorker), testWorkerKey().private) {
 		t.Fatal("keeping the test worker key")
 	}

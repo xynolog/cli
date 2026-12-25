@@ -1353,6 +1353,18 @@ func flowService(x executor, fc flowCtx, m groupMember) int {
 			return code
 		}
 	case "worker":
+		if fc.plan.Workers.asked.turn == turnOff {
+			// It stops working here, and its account is locked whether or not
+			// the first went well.
+			stopped := flowWorkers(x, fc, addr, x.otelDetect(addr))
+			if code := flowAccounts(x, fc, addr); code != 0 {
+				return code
+			}
+			if stopped != 0 {
+				return stopped
+			}
+			break
+		}
 		// A worker works where its account lets it in, so the realm's accounts
 		// come first: made, unlocked or locked as the workers are now.
 		if code := flowAccounts(x, fc, addr); code != 0 {

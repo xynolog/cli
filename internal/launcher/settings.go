@@ -101,7 +101,7 @@ settings to the one you are in, or the one --root names.
   xynolog settings <name> --unset    return it to its default
   xynolog settings browser --path    print where the Browser's document is,
                                      and nothing else
-  xynolog settings worker --path     print where the worker's document is,
+  xynolog settings worker --path     print where the workers' document is,
                                      and nothing else
   xynolog settings issuer --path     print where the issuer's document is,
                                      and nothing else
@@ -117,12 +117,13 @@ Settings:
                                    and port of the Browser this machine runs.
                                    Edit it; the next start runs what it says.
                                    The first command that needs it writes it.
-  worker          machine          The worker's document: the image, memory
-                                   and log level of the worker this machine
-                                   does knowledge bases' jobs with. Edit it;
-                                   the next start that runs a worker runs what
-                                   it says. The first command that needs it
-                                   writes it.
+  worker          machine          The workers' document: the image, memory
+                                   and log level each worker of this machine
+                                   runs with, and the workers it provides
+                                   (xynolog worker add), each with its models.
+                                   Edit it; the next start that runs a worker
+                                   runs what it says. The first command that
+                                   needs it writes it.
   issuer          machine          The issuer's document: the image, memory,
                                    port and PostgreSQL of the Keycloak this
                                    machine runs for every knowledge base that
@@ -207,7 +208,7 @@ func Settings(args []string) int {
 		}
 		read, known := machineDocuments[name]
 		if !known {
-			u.Fail("--path is for the Browser's, the worker's, the issuer's and the vector store's documents: xynolog settings browser|worker|issuer|vectors --path")
+			u.Fail("--path is for the Browser's, the workers', the issuer's and the vector store's documents: xynolog settings browser|worker|issuer|vectors --path")
 			return 1
 		}
 		path, ok := read(u.quieted(true))
@@ -574,7 +575,7 @@ func editVectorStoreDocument() string {
 	return "editing its document: " + vectorStoreDocumentPath()
 }
 
-// showWorkerPoolDocument: where the worker's document is, and what it says.
+// showWorkerPoolDocument: where the workers' document is, and what it says.
 // It is shown as a start reads it, so showing one where there is none writes
 // it, from the launcher's catalog, at the path the row names.
 func showWorkerPoolDocument(u *UI, kb kbRoot) []settingLine {
@@ -582,15 +583,21 @@ func showWorkerPoolDocument(u *UI, kb kbRoot) []settingLine {
 	if err != nil {
 		return []settingLine{{workerPoolDocumentPath(), fmt.Sprintf("refused, and so is every start that runs a worker: %v", err)}}
 	}
-	return []settingLine{
-		{doc.path, "the worker's document: edit it, and the next start that runs a worker runs what it says"},
+	lines := []settingLine{
+		{doc.path, "the workers' document: edit it, and the next start that runs a worker runs what it says"},
 		{string(doc.spec.Worker.Image), "spec.worker.image"},
-		{doc.spec.Worker.Resources.Limits.Memory, "spec.worker.resources.limits.memory"},
+		{doc.spec.Worker.Resources.Limits.Memory, "spec.worker.resources.limits.memory, for each worker"},
 		{string(doc.spec.LogLevel), "spec.logLevel"},
 	}
+	if doc.spec.Workers != nil {
+		for _, w := range *doc.spec.Workers {
+			lines = append(lines, settingLine{string(w.Name), "spec.workers: " + strings.Join(jobLines(w.Jobs), "; ")})
+		}
+	}
+	return lines
 }
 
-// editWorkerPoolDocument: how the worker's document is changed.
+// editWorkerPoolDocument: how the workers' document is changed.
 func editWorkerPoolDocument() string {
 	return "editing its document: " + workerPoolDocumentPath()
 }

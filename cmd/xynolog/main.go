@@ -39,8 +39,10 @@ Identity & auth:
   logout    End the stored session (server best-effort, local token forgotten)
   identity  Bring a running realm up to date with the launcher (identity sync);
             admit or remove another's worker by its key (identity grant, revoke)
-  worker    The public key the shared worker signs in with (worker key);
-            the knowledge bases it serves (worker kb add, remove, list)
+  worker    This machine's workers: which there are and where each is on
+            (worker list, add, remove), switching one on or off for a
+            knowledge base (worker kb add, remove), and the public key one
+            signs in with (worker key)
 
 Settings:
   settings  Every setting the launcher keeps: the runtime, where secrets come

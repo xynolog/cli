@@ -732,7 +732,8 @@ func noWorkerRow() statusRow { return statusRow{role: "worker", unconfigured: tr
 
 // statusOfWorkers: `status --service worker`, and `--worker name`: the row of
 // each worker, or of that one alone, with the knowledge bases of this machine's
-// recorded stacks it serves. The exit status is their health.
+// recorded stacks it serves. The exit status is their health, and 1 where there
+// is none.
 func statusOfWorkers(u *UI, name string) int {
 	ss := LoadStackSet()
 	if ss.refuseUnreadable(u) {
@@ -764,10 +765,11 @@ func statusOfWorkers(u *UI, name string) int {
 		}
 	}
 	printRowHeader()
+	code := 0
 	if len(rows) == 0 {
 		printRow(u, noWorkerRow(), nil)
+		code = 1
 	}
-	code := 0
 	for _, w := range rows {
 		printRow(u, w.row, w.serves)
 		if !w.row.healthy {

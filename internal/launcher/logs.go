@@ -373,6 +373,11 @@ func followedWorkers(u *UI, src logSource, st *StackState, service, named string
 		}
 		out = append(out, followed{service: "worker", worker: name, handle: sharedHandles(src.runtime, container, ss.Shared[container])[0]})
 	}
+	if st == nil && len(out) == 0 {
+		// Found by the names its runtime lists, with no record to say which
+		// workers it has: a knowledge base's own.
+		return []followed{{service: "worker", worker: localWorker, handle: workerContainer(localWorker)}}, true
+	}
 	if service != "" && len(out) == 0 {
 		u.Refuse(api.ControlErrorCodeInvalidService, "No worker runs here — nothing to follow.")
 		return nil, false

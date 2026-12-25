@@ -1660,11 +1660,16 @@ func stateVar(name string) string {
 	return "FAKERT_STATE_" + strings.TrimPrefix(name, "xynolog-")
 }
 
-// product: what a container the launcher named runs, the last word of its
-// name — xynolog-<product> for the shared ones (xynolog-otel-collector runs a
-// collector), xynolog-<kb key>-<product> for a knowledge base's.
-func product(container string) string {
-	return container[strings.LastIndex(container, "-")+1:]
+// product: what a container the launcher named runs: the worker for each
+// xynolog-worker-<name>, whatever the worker is called, and the last word of
+// any other's name — xynolog-<product> for the shared ones
+// (xynolog-otel-collector runs a collector), xynolog-<kb key>-<product> for a
+// knowledge base's.
+func product(name string) string {
+	if strings.HasPrefix(name, "xynolog-worker-") {
+		return "worker"
+	}
+	return name[strings.LastIndex(name, "-")+1:]
 }
 
 // createdCodespaceNames: just the names, for the /user/codespaces facts.
@@ -2763,12 +2768,12 @@ func serveOn(container string, routes func(string) bool, listeners []net.Listene
 								}
 							}
 						}
-						claims, held, err := clientClaims(container, realm, client)
+						claims, admitted, err := clientClaims(container, realm, client)
 						if err != nil {
 							http.Error(w, "fakert: "+err.Error(), http.StatusInternalServerError)
 							return
 						}
-						if !held {
+						if !admitted {
 							jsonOut(401, map[string]any{"error": "invalid_client"})
 							return
 						}

@@ -10,6 +10,7 @@ package launcher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -864,6 +865,9 @@ func (x *liveExec) createRealm(base, realm, password string, doc []byte) bool {
 	created, err := ensureRealm(base, realm, password, doc)
 	if err != nil {
 		x.say(sayFail, "The knowledge base's realm, %s: %v", realm, err)
+		if unanswered := new(net.OpError); errors.As(err, &unanswered) {
+			fmt.Fprintln(os.Stderr, "  The shared Keycloak does not answer. A start of the knowledge base runs it:  xynolog start")
+		}
 		return false
 	}
 	if created {
