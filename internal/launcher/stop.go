@@ -140,12 +140,12 @@ func sharedSwept(name string, ss *StackSet, blind bool) bool {
 	return name == sharedContainer("browser") || ss.Shared[name] != nil || blind
 }
 
-// stopSharedServices stops the machine's containers under each of runtimes,
-// in machineRoles' order. A bare stop stops everything, so it ends with
-// these; a stop of one service leaves them.
-func stopSharedServices(u *UI, runtimes []string, ss *StackSet, blind bool) sharedStopped {
+// stopSharedServices stops the machine's containers of roles, in their order,
+// under each of runtimes. A bare stop stops everything, so it stops every one
+// of machineRoles; a stop of one service leaves them.
+func stopSharedServices(u *UI, roles, runtimes []string, ss *StackSet, blind bool) sharedStopped {
 	var out sharedStopped
-	for _, role := range machineRoles {
+	for _, role := range roles {
 		name := sharedContainer(role)
 		rec := ss.Shared[name]
 		if sharedSwept(name, ss, blind) && stopSharedService(u, runtimes, name, ss) {
@@ -160,8 +160,8 @@ func stopSharedServices(u *UI, runtimes []string, ss *StackSet, blind bool) shar
 }
 
 // printSharedServicesStop prints what stopSharedServices would run.
-func printSharedServicesStop(runtimes []string, ss *StackSet, blind bool) {
-	for _, role := range machineRoles {
+func printSharedServicesStop(roles, runtimes []string, ss *StackSet, blind bool) {
+	for _, role := range roles {
 		if name := sharedContainer(role); sharedSwept(name, ss, blind) {
 			printSharedStop("the shared "+sharedNoun(role), runtimes, name, ss)
 		}
@@ -276,10 +276,10 @@ func stopCodespaceAndShared(u *UI, st *StackState, service string, del, dryRun b
 	runtimes := installedRuntimes()
 	ss := LoadStackSet()
 	if dryRun {
-		printSharedServicesStop(runtimes, ss, false)
+		printSharedServicesStop(machineRoles, runtimes, ss, false)
 		return 0
 	}
-	stopSharedServices(u, runtimes, ss, false)
+	stopSharedServices(u, machineRoles, runtimes, ss, false)
 	return 0
 }
 
@@ -588,7 +588,20 @@ func Stop(u *UI, args []string) int {
 		snapKey = scope.keys[0]
 	}
 
-	sharedToo := roles == nil && last
+	// Whether the shared containers go too: with the last stack, unless its
+	// record is under a runtime this stop does not sweep, where it goes on
+	// running. Those that need the stack go before it, the rest after.
+	sharedToo := roles == nil && last && (st == nil || useState)
+	var beforeStack, afterStack []string
+	if sharedToo {
+		for _, role := range machineRoles {
+			if needsStack(role) {
+				beforeStack = append(beforeStack, role)
+			} else {
+				afterStack = append(afterStack, role)
+			}
+		}
+	}
 	staged := scope.staged()
 
 	if dryRun {
@@ -608,6 +621,10 @@ func Stop(u *UI, args []string) int {
 		for _, m := range sharedAlong {
 			name := sharedContainer(m.role)
 			printSharedStop("the shared "+sharedNoun(m.role), installedRuntimes(), name, ss)
+		}
+		printSharedServicesStop(beforeStack, slices.Concat(runtimes, strayRuntimes), ss, !useState)
+		if sharedToo {
+			fmt.Println("# stop the stack's own:")
 		}
 		for _, rt := range runtimes {
 			for _, c := range targets {
@@ -648,7 +665,7 @@ func Stop(u *UI, args []string) int {
 				fmt.Println("# remove the run dirs runs left: " + keyRunDirPattern(key))
 			}
 			if sharedToo {
-				printSharedServicesStop(slices.Concat(runtimes, strayRuntimes), ss, !useState)
+				printSharedServicesStop(afterStack, slices.Concat(runtimes, strayRuntimes), ss, !useState)
 			} else {
 				fmt.Println("# the shared containers left running: another knowledge base's stack is recorded")
 			}
@@ -668,6 +685,8 @@ func Stop(u *UI, args []string) int {
 			u.Ok("%s stopped", sharedNoun(m.role))
 		}
 	}
+
+	shared := stopSharedServices(u, beforeStack, slices.Concat(runtimes, strayRuntimes), ss, !useState)
 
 	// stop-then-rm: the containers run without --rm, so a stopped one keeps its
 	// name (the next `run --name` would fail with "already exists"); rm makes
@@ -793,11 +812,11 @@ func Stop(u *UI, args []string) int {
 		forgetStack(StackKey(scope.st))
 	}
 
-	// The shared containers go with the last knowledge base's stack, wherever this
-	// stop swept.
-	var shared sharedStopped
+	// The rest of the shared containers go after the last knowledge base's stack,
+	// wherever this stop swept.
 	if sharedToo {
-		shared = stopSharedServices(u, slices.Concat(runtimes, strayRuntimes), ss, !useState)
+		rest := stopSharedServices(u, afterStack, slices.Concat(runtimes, strayRuntimes), ss, !useState)
+		shared = sharedStopped{any: shared.any || rest.any, ports: slices.Concat(shared.ports, rest.ports)}
 	} else {
 		u.Log("The shared containers stay up %s", u.Dim("(another knowledge base's stack is recorded)"))
 	}
