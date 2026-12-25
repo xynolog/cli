@@ -494,10 +494,11 @@ func runsContainer(role string) bool {
 	return false
 }
 
-// sharedContainer: the machine's container for one of machineRoles.
+// sharedContainer: the machine's container for one of machineRoles. Of workers
+// there are any number, each in a container of its own (workerContainer).
 func sharedContainer(role string) string {
-	if !contains(machineRoles, role) {
-		panic(role + " is served by no machine container: its container is a knowledge base's")
+	if !contains(machineRoles, role) || role == "worker" {
+		panic(role + " is served by no one machine container")
 	}
 	return descriptorFor(role, probeDriver(role)).machineContainer()
 }
@@ -529,19 +530,58 @@ func stackPortNeeds(role string) []portNeed {
 	return out
 }
 
-// sharedRoleByContainer inverts the machine's containers (name → role): the
-// shared roles' and the ones machineServedRoles name. Container-less drivers
-// must not be indexed: mapping "" would hand a role back for every unmatched
-// lookup.
-var sharedRoleByContainer = func() map[string]string {
-	m := map[string]string{}
-	for _, d := range serviceDescriptors {
-		if c := d.name; c != "" && contains(machineRoles, d.role) {
-			m[d.machineContainer()] = d.role
+// workerContainer: the container of the worker name.
+func workerContainer(name string) string {
+	return xynologDescriptor("worker").machineContainer() + "-" + name
+}
+
+// workerContainers: the container of every worker ss records, by name.
+func workerContainers(ss *StackSet) []string {
+	var out []string
+	for name := range ss.Shared {
+		if sharedRoleOf(name) == "worker" {
+			out = append(out, name)
 		}
 	}
-	return m
-}()
+	slices.Sort(out)
+	return out
+}
+
+// workerIn: the worker whose container name is; "" for a container that is no
+// worker's.
+func workerIn(name string) string {
+	worker, _ := strings.CutPrefix(name, workerContainer(""))
+	if worker == name {
+		return ""
+	}
+	return worker
+}
+
+// sharedRoleOf: the role the machine's container name serves: one of
+// machineRoles.
+func sharedRoleOf(name string) string {
+	for _, d := range serviceDescriptors {
+		if d.name != "" && contains(machineRoles, d.role) && d.machineContainer() == name {
+			return d.role
+		}
+	}
+	if workerIn(name) != "" {
+		return "worker"
+	}
+	return ""
+}
+
+// workerEndpoint: where a start asks the health of the worker published on
+// port, and status reports it.
+func workerEndpoint(e exposure, port int) string {
+	d := xynologDescriptor("worker")
+	return fmt.Sprintf("http://%s:%d%s", e.probeHost("worker", d.ports[0].port), port, d.health.path)
+}
+
+// workerPortNeed: the port the worker name claims.
+func workerPortNeed(name string, port int) portNeed {
+	return portNeed{port, "Worker " + name}
+}
 
 // mayConfigure: may the launcher change anything INSIDE this role's
 // service? A service the launcher runs is ours entirely, so ownership
@@ -623,16 +663,16 @@ func probeDriver(role string) string {
 }
 
 // stackServices: Xynolog's own services, in start order, minus the shared ones:
-// the worker and the Browser.
+// the workers and the Browser.
 //
 // ONE list for three jobs that coincide on it, and coincide for one reason —
-// the worker and the Browser are machine-level, not stack members: the
+// the workers and the Browser are machine-level, not stack members: the
 // images a start pulls, the configs it stages and mounts, and the realm
 // accounts those services present with a secret. Three hand-written lists
 // drift: one an entry short stages that service no config and passes it
 // empty hosts. A start pulls and stages the ones its plan runs
 // (launchPlan.runs); the realm holds an account for every one, whichever
-// start imported it, and one for the shared worker (secretClients).
+// start imported it, and one for each worker that is on (secretClients).
 var stackServices = func() []string {
 	var out []string
 	for _, role := range startOrder {
@@ -653,8 +693,8 @@ var telemetryRoles = []string{"collector", "metrics", "traces"}
 
 // sharedRoles: the roles whose container the launcher runs for every knowledge base here
 // rather than for one stack, in the order a bare stop stops them after the
-// stack: the worker, before the issuer it signs in at and the collector it
-// exports to; the issuer, Keycloak before the PostgreSQL it keeps its realms
+// stack: the workers, before the issuer they sign in at and the collector
+// they export to; the issuer, Keycloak before the PostgreSQL it keeps its realms
 // in; the telemetry; the machine's Ollama; the Browser. Neither sweep names
 // them; each is kept, replaced and stopped from its own record.
 var sharedRoles = slices.Concat([]string{"worker", "identity", "identity-store"}, telemetryRoles, []string{"inference", "browser"})

@@ -52,8 +52,8 @@ func memCeilingGB(m string) float64 {
 
 // startCeilingsGB sums the --memory ceilings THIS start will actually
 // request. The list mirrors the flow: the stack's services the plan runs, at
-// the ceilings their documents state (launchPlan.Memory), the worker at its
-// document's when its list serves a knowledge base, the Browser at its
+// the ceilings their documents state (launchPlan.Memory), each worker it runs
+// at the machine's worker document's, the Browser at its
 // document's, and the collector; the daemons the launcher runs at the
 // ceilings theirs state; traces and metrics ride --observe. The shared
 // Ollama is not counted: it is the host's when the host has one, and only a
@@ -66,9 +66,7 @@ func startCeilingsGB(plan *launchPlan, browser browserDocument, opts startOption
 				sum += memCeilingGB(plan.Memory[svc])
 			}
 		}
-		if plan.workerRuns() {
-			sum += memCeilingGB(plan.Memory["worker"])
-		}
+		sum += float64(len(plan.Workers.runs)) * memCeilingGB(plan.Memory["worker"])
 	}
 	sum += memCeilingGB(browser.spec.Resources.Limits.Memory)
 	// The collector runs on every start too, but it is not one of ours:

@@ -48,18 +48,17 @@ func workerDocumentFrom(t *testing.T, b []byte) api.WorkerConfig {
 	return doc
 }
 
-// workerDocumentOf: the worker's document for a start of the example
-// knowledge base, with none added to the shared worker.
-// aloneWorkerDocument: the worker's document for a start of the fixture
-// knowledge base, placed at p, when the list holds it alone.
+// aloneWorkerDocument: `local`'s document for a start of the fixture knowledge
+// base, placed at p, when its list holds that one alone.
 func aloneWorkerDocument(p placement) ([]byte, error) {
-	entry, err := workerEntry(p, exampleKB.Domain)
+	entry, err := workerEntry(p, exampleKB.Domain, localDefinition(p.st)[0])
 	if err != nil {
 		return nil, err
 	}
-	return workerDocument([]api.WorkerKnowledgeBaseConfig{entry}, p.plan.Worker)
+	return workerDocument(servingWorker{Local: []servedKB{entry}}, nil, p.plan.Worker)
 }
 
+// workerDocumentOf: aloneWorkerDocument, read back.
 func workerDocumentOf(t *testing.T, p placement) api.WorkerConfig {
 	t.Helper()
 	b, err := aloneWorkerDocument(p)
@@ -175,8 +174,8 @@ func TestWorkerDocumentStatesWhatThePlacementDecides(t *testing.T) {
 	if kb.Identity.Issuer != "http://192.168.64.1:8080/realms/example.github.io-test-kb" {
 		t.Errorf("issuer = %q", kb.Identity.Issuer)
 	}
-	if kb.Identity.ClientId != serviceClientID("worker") {
-		t.Errorf("clientId = %q, want the shared worker's, %s", kb.Identity.ClientId, serviceClientID("worker"))
+	if kb.Identity.ClientId != workerClientID(localWorker) {
+		t.Errorf("clientId = %q, want the worker's own, %s", kb.Identity.ClientId, workerClientID(localWorker))
 	}
 	if doc.ModelCatalogue != "/usr/share/xynolog/model-catalogue.json" {
 		t.Errorf("modelCatalogue = %q, want where the image carries it", doc.ModelCatalogue)
@@ -270,12 +269,14 @@ func TestPlanRunsAWorkerExactlyWhenAJobHasAnEngine(t *testing.T) {
 		if got := p.plan.Roles["worker"].Presence; got != c.want {
 			t.Errorf("%s: the plan's worker is %s, want %s", c.why, got, c.want)
 		}
-		_, err := aloneWorkerDocument(p)
-		switch {
-		case c.want == presenceLauncher && err != nil:
+		if c.want == presenceAbsent {
+			if err := p.plan.Workers.errNoWorker(st); !p.plan.Workers.runsNone() || !strings.Contains(err.Error(), jobEnginesAt(st.Files.Inference)) {
+				t.Errorf("%s: want a start of the worker refused, naming %s, got %v", c.why, jobEnginesAt(st.Files.Inference), err)
+			}
+			continue
+		}
+		if _, err := aloneWorkerDocument(p); err != nil {
 			t.Errorf("%s: the plan runs a worker, and its document is refused: %v", c.why, err)
-		case c.want == presenceAbsent && (err == nil || !strings.Contains(err.Error(), jobEnginesAt(st.Files.Inference))):
-			t.Errorf("%s: want a refusal naming %s, got %v", c.why, jobEnginesAt(st.Files.Inference), err)
 		}
 	}
 }
@@ -323,7 +324,7 @@ func TestWorkerDocumentNamesAKey(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(workerSecrets(p), ","); got != "ANTHROPIC_API_KEY" {
+	if got := strings.Join(p.plan.Workers.secretsOf(localWorker), ","); got != "ANTHROPIC_API_KEY" {
 		t.Errorf("the worker is handed %q, want exactly the names its document carries", got)
 	}
 }
@@ -341,7 +342,7 @@ func TestWorkerIsHandedOnlyTheKeysItsEnginesUse(t *testing.T) {
 	if strings.Contains(string(b), "ANTHROPIC_API_KEY") || strings.Contains(string(b), "anthropic") {
 		t.Errorf("the document names a provider no job's engine names:\n%s", b)
 	}
-	if got := workerSecrets(p); len(got) != 0 {
+	if got := p.plan.Workers.secretsOf(localWorker); len(got) != 0 {
 		t.Errorf("the worker is handed %v, and its document names no key", got)
 	}
 }
@@ -361,7 +362,7 @@ func TestWorkerDocumentNamesTheKeyOfEveryProviderThatStatesOne(t *testing.T) {
 			t.Errorf("the ollama engine %s's apiKeyEnv = %v, want the key its entry names", engine.Engine.Model, engine.ApiKeyEnv)
 		}
 	}
-	if got := strings.Join(workerSecrets(p), ","); got != "ANTHROPIC_API_KEY,OLLAMA_API_KEY" {
+	if got := strings.Join(p.plan.Workers.secretsOf(localWorker), ","); got != "ANTHROPIC_API_KEY,OLLAMA_API_KEY" {
 		t.Errorf("the worker is handed %q, want exactly the names its document carries", got)
 	}
 }
@@ -435,8 +436,8 @@ func TestWorkerDocumentIsWhereTheImageLooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	args := strings.Join(workerArgs("/state/shared/worker.json", exposure{rt: "container", addr: "1.2.3.4"}, "client-key", "v", xynologDescriptor("worker").mem, nil, nil), " ")
-	if want := "/state/shared/" + workerDocumentFile + ":" + workerDocumentTarget + ":ro"; !strings.Contains(args, want) {
+	args := strings.Join(workerArgs(localWorker, "/state/shared/worker-local.json", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("worker").ports[0].port, "client-key", "v", xynologDescriptor("worker").mem, nil, nil), " ")
+	if want := "/state/shared/" + workerDocumentFile(localWorker) + ":" + workerDocumentTarget + ":ro"; !strings.Contains(args, want) {
 		t.Errorf("the worker's document is not mounted onto %s:\n%s", workerDocumentTarget, args)
 	}
 	for _, unread := range []string{"GATEWAY_HOST", "OLLAMA_HOST", "KEYCLOAK_HOST", stack.Dir} {

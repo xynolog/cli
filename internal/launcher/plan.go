@@ -11,6 +11,7 @@ package launcher
 // documents, is refused here, naming the document and the field.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -122,15 +123,14 @@ type launchPlan struct {
 	ServiceVars map[string][]string
 	// Images and Memory: each of Xynolog's services this stack runs, with the
 	// image its document names and the ceiling it states. The worker's are
-	// the shared worker document's (runWorkerAs).
+	// this machine's worker document's (runWorkerAs), the same for each worker.
 	Images map[string]string
 	Memory map[string]string
-	// Worker: the shared worker document, for a start that runs the
-	// worker (runWorkerAs); its log level is the worker's.
+	// Worker: this machine's worker document, for a start that runs a worker
+	// (runWorkerAs); its log level is every worker's.
 	Worker workerPoolDocument
-	// Serving: what this start does with the shared worker's list, for a
-	// start that reconciles the worker (planWorkerServing).
-	Serving workerServing
+	// Workers: what this start does with the machine's workers.
+	Workers workersPlan
 }
 
 // The two roles a model can be asked to serve. Providers vary (ollama,
@@ -189,29 +189,62 @@ func boundEngines(engines api.ArchivistEngines) []boundEngine {
 			bound = append(bound, boundEngine{at: "actors." + actor.name, engine: *actor.engine})
 		}
 	}
-	for _, j := range jobEngines(engines) {
+	for _, j := range jobEngines(engines.Jobs) {
 		bound = append(bound, boundEngine{at: "jobs." + j.job.name, engine: *j.engine})
 	}
 	return bound
 }
 
-// jobEngines: each job the engines give an engine, in engineJobs' order.
-func jobEngines(engines api.ArchivistEngines) []jobEngine {
+// jobEngines: each job that jobs gives an engine, in engineJobs' order. jobs is
+// a knowledge base's `engines.jobs`, or a worker's of this machine's document:
+// Protocol prints the two from one schema, and
+// TestTheTwoShapesOfAJobsEngineAreOne holds their types to it.
+func jobEngines[J api.ArchivistEnginesJobs | api.JobEngines](jobs J) []jobEngine {
 	var given []jobEngine
-	jobs := reflect.ValueOf(engines.Jobs)
+	slots := reflect.ValueOf(jobs)
 	for _, job := range engineJobs() {
-		if engine := job.engine(jobs); engine != nil {
+		if engine := job.engine(slots); engine != nil {
 			given = append(given, jobEngine{job: job, engine: engine})
 		}
 	}
 	return given
 }
 
-// ollamaModels: the models this stack asks the shared Ollama to serve —
-// engines whose provider is ollama, when the Inference document places that
-// Ollama nowhere else, plus an ollama-typed embedding with no endpoint. These
-// are exactly the models a "pull" is defined for.
-func ollamaModels(st *stack.Stack) []modelNeed {
+// usedEngine: an engine a start has something ask, and the document that states
+// it and how its provider is reached.
+type usedEngine struct {
+	engine api.Engine
+	from   engineSource
+}
+
+// usedEngines: every engine the stack of st performs inference with — each
+// actor's, which its Inference document gives it, then each job's of each
+// worker that is on.
+func usedEngines(st *stack.Stack, on []workerDefinition) []usedEngine {
+	var used []usedEngine
+	for _, actor := range librarianActors {
+		if engine := actor.engine(st.Inference.Spec.Engines); engine != nil {
+			used = append(used, usedEngine{engine: *engine, from: inferenceSource(st)})
+		}
+	}
+	for _, w := range on {
+		for _, j := range w.jobs {
+			used = append(used, usedEngine{engine: *j.engine, from: w.engineSource})
+		}
+	}
+	return used
+}
+
+// onSharedOllama: whether the machine's Ollama serves u: its document places
+// that Ollama nowhere else.
+func (u usedEngine) onSharedOllama() bool {
+	return u.engine.Provider == api.InferenceProviderOllama && u.from.providers[api.InferenceProviderOllama].BaseURL == nil
+}
+
+// ollamaModels: the models this stack asks the shared Ollama to serve — each
+// engine's that it serves, plus an ollama-typed embedding with no endpoint.
+// These are exactly the models a "pull" is defined for.
+func ollamaModels(used []usedEngine, embedding api.KnowledgeIndexSpecEmbedding) []modelNeed {
 	idx := map[string]*modelNeed{}
 	var names []string
 	add := func(name, role string) {
@@ -234,15 +267,13 @@ func ollamaModels(st *stack.Stack) []modelNeed {
 	// Every actor's and job's engine is the INFERENCE role however many
 	// engines name the same model; the embedding role is added last, so Roles
 	// ends up in one order.
-	if st.Inference.Spec.Providers[api.InferenceProviderOllama].BaseURL == nil {
-		for _, b := range boundEngines(st.Inference.Spec.Engines) {
-			if b.engine.Provider == api.InferenceProviderOllama {
-				add(b.engine.Model, roleInference)
-			}
+	for _, u := range used {
+		if u.onSharedOllama() {
+			add(u.engine.Model, roleInference)
 		}
 	}
-	if e := st.KnowledgeIndex.Spec.Embedding; e.Type == "ollama" && e.Endpoint == nil {
-		add(e.Model, roleEmbedding)
+	if embedding.Type == "ollama" && embedding.Endpoint == nil {
+		add(embedding.Model, roleEmbedding)
 	}
 	sort.Strings(names)
 	out := make([]modelNeed, 0, len(names))
@@ -279,44 +310,30 @@ func modelRoles(models []modelNeed) []string {
 	return out
 }
 
-// remoteInferenceDriver: the (sorted-first) non-ollama provider the engines
-// name. With one remote provider — the real case — this is it; engines of
-// several remote providers get the alphabetically first, and their models
-// still all list (engineModels is unfiltered).
-func remoteInferenceDriver(st *stack.Stack) string {
-	set := map[string]bool{}
-	for _, b := range boundEngines(st.Inference.Spec.Engines) {
-		if p := string(b.engine.Provider); p != "ollama" {
-			set[p] = true
-		}
-	}
-	types := make([]string, 0, len(set))
-	for t := range set {
-		types = append(types, t)
-	}
-	sort.Strings(types)
-	if len(types) == 0 {
-		return ""
-	}
-	return types[0]
+// remoteInference: the engine that names the inference role when none is an
+// Ollama's — the first of the alphabetically first provider. With one remote
+// provider, the real case, that is it; the models of several still all list
+// (engineModels is unfiltered).
+func remoteInference(used []usedEngine) usedEngine {
+	return slices.MinFunc(used, func(a, b usedEngine) int { return cmp.Compare(a.engine.Provider, b.engine.Provider) })
 }
 
 // remoteProviderAddress: where a remote inference provider's API is — the
 // baseURL its entry states, else the provider's own. ONE decider: the
 // inference role the remote-model check dials (saasBase), and the address a
 // worker's document gives an engine whose provider states none (workerdoc.go).
-func remoteProviderAddress(st *stack.Stack, driver string) (host string, port int) {
-	if p, ok := st.Inference.Spec.Providers[api.InferenceProvider(driver)]; ok && p.BaseURL != nil {
+func remoteProviderAddress(from engineSource, provider api.InferenceProvider) (host string, port int) {
+	if p, ok := from.providers[provider]; ok && p.BaseURL != nil {
 		host, port = parseHostPort(*p.BaseURL)
 		if port == 0 && strings.HasPrefix(*p.BaseURL, "https://") {
 			port = 443
 		}
 	}
-	if host == "" && driver == "anthropic" {
+	if host == "" && provider == api.InferenceProviderAnthropic {
 		host = "api.anthropic.com"
 	}
 	if port == 0 {
-		port = descriptorFor("inference", driver).defaultPort
+		port = descriptorFor("inference", string(provider)).defaultPort
 	}
 	if port == 0 {
 		port = 443 // an unknown remote provider is still TLS SaaS
@@ -324,15 +341,15 @@ func remoteProviderAddress(st *stack.Stack, driver string) (host string, port in
 	return host, port
 }
 
-// engineModels: every model the engines of the actors and the jobs name for
-// inference, with its provider, sorted and deduped. Deliberately NOT filtered
-// by provider: these are the models this stack performs inference with,
-// whoever serves them — engines of mixed providers list all of them.
-func engineModels(st *stack.Stack) []servedModel {
+// engineModels: every model the used engines name, with its provider, sorted
+// and deduped. Deliberately NOT filtered by provider: these are the models
+// this stack performs inference with, whoever serves them — engines of mixed
+// providers list all of them.
+func engineModels(used []usedEngine) []servedModel {
 	seen := map[servedModel]bool{}
 	var out []servedModel
-	for _, b := range boundEngines(st.Inference.Spec.Engines) {
-		m := servedModel{Model: b.engine.Model, Provider: string(b.engine.Provider)}
+	for _, u := range used {
+		m := servedModel{Model: u.engine.Model, Provider: string(u.engine.Provider)}
 		if !seen[m] {
 			seen[m] = true
 			out = append(out, m)
@@ -415,14 +432,6 @@ func ollamaRunArgs(e exposure, rp rolePlan, extra ...string) []string {
 func (p *launchPlan) runs(role string) bool {
 	rp, planned := p.Roles[role]
 	return !planned || rp.Presence == presenceLauncher
-}
-
-// workerRuns: whether the shared worker runs once this start is done —
-// whether the list it leaves serves a knowledge base: its own, when one of
-// its jobs has an engine (runs), or another.
-func (p *launchPlan) workerRuns() bool {
-	entries, _ := p.Serving.others.served()
-	return p.runs("worker") || len(entries) > 0
 }
 
 // planPortChecks: the must-be-free ports, derived from the plan — only roles
@@ -587,19 +596,6 @@ func externalBrokerAt(servers string) (host string, port int) {
 	return host, port
 }
 
-// workerPlan: the worker's row of the plan. The shared worker serves the
-// knowledge base when the engines give a job an engine, and not when they
-// give none. ONE decision, read from the engines the worker's entry and the
-// Archivist's document are written from (jobEngines); everything that
-// enumerates the stack follows it (launchPlan.runs).
-func workerPlan(st *stack.Stack) rolePlan {
-	worker := rolePlan{Role: "worker", Driver: driverXynolog, Presence: presenceLauncher}
-	if len(jobEngines(st.Inference.Spec.Engines)) == 0 {
-		worker.Presence = presenceAbsent
-	}
-	return worker
-}
-
 // planErr: a refusal of what a document says, naming the document and the
 // field.
 func planErr(file, field, format string, a ...any) error {
@@ -677,16 +673,18 @@ func serviceImages(kb api.StackKnowledgeBaseSpec, index api.KnowledgeIndexSpec) 
 // else's. realm is the
 // realm the shared issuer keeps the knowledge base in: its key (rootKey), so
 // each knowledge base has a realm of its own. block is the knowledge base's
-// port block (portBlockOf).
-func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDocument, realm string, block int) (*launchPlan, error) {
+// port block (portBlockOf). on is every worker that does its jobs
+// (workersHere), none for a plan no worker is asked of.
+func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDocument, realm string, block int, on []workerDefinition) (*launchPlan, error) {
 	kb, index, files := st.KnowledgeBase.Spec, st.KnowledgeIndex.Spec, st.Files
 	images, memory := serviceImages(kb, index)
+	used := usedEngines(st, on)
 	plan := &launchPlan{
 		Roles:        map[string]rolePlan{},
 		GatewayPort:  kb.Gateway.Port,
 		Block:        block,
 		Inference:    files.Inference,
-		OllamaModels: ollamaModels(st),
+		OllamaModels: ollamaModels(used, index.Embedding),
 		Images:       images,
 		Memory:       memory,
 	}
@@ -694,18 +692,12 @@ func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDoc
 	// Every provider an engine names is one the Inference document says how
 	// to reach.
 	providers := st.Inference.Spec.Providers
-	enginesUseOllama := false
 	for _, b := range boundEngines(st.Inference.Spec.Engines) {
 		if _, stated := providers[b.engine.Provider]; !stated {
 			return nil, planErr(files.Inference, "spec.engines."+b.at+".provider", "is %q, and spec.providers says nothing of it — add spec.providers.%s", b.engine.Provider, b.engine.Provider)
 		}
-		if b.engine.Provider == api.InferenceProviderOllama {
-			enginesUseOllama = true
-		}
 	}
-	// inferenceOllama: where the Ollama that performs inference is — the
-	// Inference document's to say, and nil for the shared one.
-	inferenceOllama := providers[api.InferenceProviderOllama].BaseURL
+	enginesUseSharedOllama := slices.ContainsFunc(used, usedEngine.onSharedOllama)
 
 	// graph
 	{
@@ -879,7 +871,7 @@ func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDoc
 		// remote, or name somebody else's Ollama — EMBEDDING owns the
 		// host-process dance itself.
 		if ownOllama {
-			if enginesUseOllama && inferenceOllama == nil {
+			if enginesUseSharedOllama {
 				rp.SharesOllamaWith = "inference"
 			} else {
 				rp.Presence = presenceHostPreferred
@@ -891,45 +883,48 @@ func derivePlan(st *stack.Stack, issuer *issuerDocument, vectors *vectorStoreDoc
 	}
 
 	// inference — the driver is WHO PERFORMS INFERENCE per the engines, not
-	// which process the launcher happens to run. Any ollama engine → the
-	// local-Ollama shape (host-process dance, or external at its address).
-	// All-remote engines → an external SaaS role: participates in status,
-	// launches nothing — even when an Ollama runs locally for the embedding,
-	// because that Ollama is the embedding's. No engines → not configured.
+	// which process the launcher happens to run. Any engine the machine's
+	// Ollama serves → the host-process dance; else any an Ollama somebody else
+	// runs serves → external at its address. All-remote engines → an external
+	// SaaS role: participates in status, launches nothing — even when an Ollama
+	// runs locally for the embedding, because that Ollama is the embedding's.
+	// No engines → not configured.
+	ollamas := descriptorFor("inference", "ollama")
+	elsewhere := slices.IndexFunc(used, func(u usedEngine) bool { return u.engine.Provider == api.InferenceProviderOllama })
 	switch {
-	case !enginesUseOllama && len(engineModels(st)) > 0:
-		driver := remoteInferenceDriver(st)
-		host, port := remoteProviderAddress(st, driver)
-		rp := rolePlan{
-			Role: "inference", Presence: presenceExternal,
-			Driver: driver, Address: host, Port: port,
-			Models: engineModels(st),
+	case len(used) == 0:
+		plan.Roles["inference"] = rolePlan{Role: "inference", Presence: presenceAbsent}
+	case enginesUseSharedOllama:
+		plan.Roles["inference"] = rolePlan{
+			Role: "inference", Driver: "ollama", Presence: presenceHostPreferred,
+			Port: ollamas.defaultPort, Image: ollamas.image, Models: engineModels(used),
 		}
-		if key := providers[api.InferenceProvider(driver)].ApiKey; key != nil {
-			rp.APIKey = key.FromEnv
+	case elsewhere >= 0:
+		rp := rolePlan{Role: "inference", Driver: "ollama", Presence: presenceExternal, Port: ollamas.defaultPort, Models: engineModels(used)}
+		host, port := parseHostPort(*used[elsewhere].from.providers[api.InferenceProviderOllama].BaseURL)
+		if rp.Address = host; port != 0 {
+			rp.Port = port
 		}
 		plan.Roles["inference"] = rp
-	case !enginesUseOllama:
-		plan.Roles["inference"] = rolePlan{Role: "inference", Presence: presenceAbsent}
 	default:
-		spec := descriptorFor("inference", "ollama")
-		rp := rolePlan{Role: "inference", Driver: "ollama", Port: spec.defaultPort, Image: spec.image, Models: engineModels(st)}
-		if inferenceOllama == nil {
-			rp.Presence = presenceHostPreferred
-		} else {
-			host, port := parseHostPort(*inferenceOllama)
-			if port != 0 {
-				rp.Port = port
-			}
-			rp.Presence, rp.Address, rp.Image = presenceExternal, host, ""
+		remote := remoteInference(used)
+		provider := remote.engine.Provider
+		rp := rolePlan{Role: "inference", Driver: string(provider), Presence: presenceExternal, Models: engineModels(used)}
+		rp.Address, rp.Port = remoteProviderAddress(remote.from, provider)
+		if key := remote.from.providers[provider].ApiKey; key != nil {
+			rp.APIKey = key.FromEnv
 		}
 		plan.Roles["inference"] = rp
 	}
 
-	// worker — the one of Xynolog's own services the documents decide: run
-	// when the engines give a job an engine, as the shared worker document
-	// says (runWorkerAs).
-	plan.Roles["worker"] = workerPlan(st)
+	// worker — the one of Xynolog's own services the documents decide: the
+	// knowledge base has one when a worker is on there, run as this machine's
+	// document says (runWorkerAs).
+	worker := rolePlan{Role: "worker", Driver: driverXynolog, Presence: presenceAbsent}
+	if len(on) > 0 {
+		worker.Presence = presenceLauncher
+	}
+	plan.Roles["worker"] = worker
 
 	return plan, nil
 }

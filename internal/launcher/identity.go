@@ -156,8 +156,8 @@ func sharedKeycloakAdmin(u *UI, ss *StackSet) (base, password, source string, ok
 
 // secretClients: the realm's view of `stackServices`, every one of which
 // proves itself with a secret — every process that PRESENTS a token to
-// another Xynolog service, and so needs an account, but the shared worker,
-// which proves itself with the worker key (workerkey.go). The Browser
+// another Xynolog service, and so needs an account, but a worker, which
+// proves itself with a key of its own (workerkey.go). The Browser
 // presents none: it is a viewer, and the only one of ours without an account.
 //
 // The gateway is among them. "It verifies tokens, it never presents one" is
@@ -174,16 +174,9 @@ var secretClients = func() []string {
 	return out
 }()
 
-// serviceClientID: the realm client id for one service's account. The
-// worker's is shared, not the root's: one key here serves every realm
-// this launcher runs, so one name does — the worker admitted under
-// localWorkerLabel.
-func serviceClientID(svc string) string {
-	if svc == "worker" {
-		return workerClientID(localWorkerLabel)
-	}
-	return "xynolog-" + svc
-}
+// serviceClientID: the realm client id for one service's account. A worker's is
+// its name's (workerClientID).
+func serviceClientID(svc string) string { return "xynolog-" + svc }
 
 // accountRoles: the roles svc's account carries, and it carries no other of
 // xynologRoles. The ONE statement of which account holds which: the realm
@@ -260,11 +253,11 @@ func accountClaims(svc string) []stampedClaim {
 	}
 }
 
-// workerClaims: what the token of the worker admitted under label says of it,
-// what the worker is called included. A knowledge base's issuer decides that,
-// and a worker says no name of its own.
-func workerClaims(label string) []stampedClaim {
-	return append(accountClaims("worker"), stampedClaim{workerNameMapperName, nameClaim, workerClientID(label), "String"})
+// workerClaims: what the token of the worker name says of it, what it is
+// called included. A knowledge base's issuer decides that, and a worker says
+// no name of its own.
+func workerClaims(name string) []stampedClaim {
+	return append(accountClaims("worker"), stampedClaim{workerNameMapperName, nameClaim, workerClientID(name), "String"})
 }
 
 // serviceAccountClient: a confidential client that can obtain a token for
@@ -435,8 +428,8 @@ func cliClient(audience string) map[string]any {
 
 // keycloakRealmJSON renders the realm a start creates when Keycloak does not
 // hold it (ensureRealm): the realm itself, two public clients — the Browser's
-// (authorization code with PKCE) and the launcher's (the device grant) — and a
-// service account for each of secretClients and for the shared worker, every
+// (authorization code with PKCE) and the launcher's (the device grant) — and an
+// account for each of secretClients and for each worker that is on, every
 // one with an audience mapper that stamps audience, the KB's resource
 // identifier, into every access token: the value the gateway's verifier checks.
 //
@@ -454,7 +447,9 @@ func keycloakRealmJSON(realm, audience string, browserPort, accessTokenLifespan 
 	for _, svc := range secretClients {
 		clients = append(clients, serviceAccountClient(svc, accounts.secrets[svc], audience))
 	}
-	clients = append(clients, workerClient(localWorkerLabel, accounts.worker.registeredKey, audience))
+	for _, w := range accounts.on() {
+		clients = append(clients, workerClient(w.name, w.key.registeredKey, audience))
+	}
 	doc := map[string]any{
 		"realm":               realm,
 		"enabled":             true,
@@ -578,28 +573,77 @@ func masterRealmOverHTTP() []string {
 	}
 }
 
-// realmAccounts: what the realm's service accounts prove themselves with —
-// the root's secret for each of secretClients, and the shared worker key.
+// realmAccounts: Xynolog's own accounts at the realm of the knowledge base at
+// domain, and what each proves itself with: the root's secret for each of
+// secretClients, and for a worker its key.
 type realmAccounts struct {
+	domain  string
 	secrets map[string]string
-	worker  workerKey
+	workers []workerAccount
+	// registered: the thumbprint of the key each worker's account there was
+	// last given by this machine, by the worker's name.
+	registered map[string]string
 }
 
-// realmAccountsOf: every service account's credential. Resolved once per
-// start — the realm's creation needs them, and so does the preflight that
-// checks the realm honoured them.
-func realmAccountsOf(x keeper, kb kbRoot) (realmAccounts, bool) {
-	secrets := map[string]string{}
+// workerAccount: one of this machine's workers, as the realm is to know it.
+type workerAccount struct {
+	name string
+	key  workerKey
+	// on: it is on at the knowledge base. One that is off is here for its key
+	// alone, by which its account is known.
+	on bool
+}
+
+// on: the workers that are on there.
+func (a realmAccounts) on() []workerAccount {
+	return slices.DeleteFunc(slices.Clone(a.workers), func(w workerAccount) bool { return !w.on })
+}
+
+// keepRegistered keeps, of each worker that is on, the key its account there
+// now holds.
+func (a realmAccounts) keepRegistered(s *workerState) {
+	for _, w := range a.on() {
+		s.registered(a.domain, w.name, w.key.thumbprint)
+	}
+}
+
+// ours: whether an account called for the worker name, holding the key of
+// thumbprint, is this machine's worker's. Its name does not say: another
+// machine may call its worker so too.
+func (a realmAccounts) ours(name, thumbprint string) bool {
+	return thumbprint != "" && (a.registered[name] == thumbprint ||
+		slices.ContainsFunc(a.workers, func(w workerAccount) bool { return w.name == name && w.key.thumbprint == thumbprint }))
+}
+
+// realmAccountsOf: every service's credential, and the key of each worker of w.
+// Resolved once per start — the realm's creation needs them, and so does the
+// preflight that checks the realm honoured them. An account of `local` may
+// predate the record of who was given which key, so its key is read, where it
+// is kept, when it is off too.
+func realmAccountsOf(x keeper, kb kbRoot, w workersPlan) (realmAccounts, bool) {
+	accounts := realmAccounts{domain: w.domain, secrets: map[string]string{}, registered: w.registered}
 	for _, svc := range secretClients {
 		secret, ok := x.serviceClientSecret(kb, svc)
 		if !ok {
 			return realmAccounts{}, false
 		}
-		secrets[svc] = secret
+		accounts.secrets[svc] = secret
 	}
-	worker, ok := x.workerKey()
-	if !ok {
-		return realmAccounts{}, false
+	for _, d := range w.on {
+		key, ok := x.workerKey(d.name)
+		if !ok {
+			return realmAccounts{}, false
+		}
+		accounts.workers = append(accounts.workers, workerAccount{name: d.name, key: key, on: true})
 	}
-	return realmAccounts{secrets: secrets, worker: worker}, true
+	if !w.isOn(localWorker) {
+		key, ok := x.keptWorkerKey(localWorker)
+		if !ok {
+			return realmAccounts{}, false
+		}
+		if key.thumbprint != "" {
+			accounts.workers = append(accounts.workers, workerAccount{name: localWorker, key: key})
+		}
+	}
+	return accounts, true
 }

@@ -39,6 +39,20 @@ func flowIssuer(x executor, fc flowCtx, addr string) int {
 	return flowRealm(x, fc, addr, password)
 }
 
+// flowAccounts: Xynolog's own accounts at the knowledge base's issuer, for a
+// start of workers alone: at the shared one, which has to be up, its realm's,
+// brought up to date and proved (flowRealm); at one somebody else runs, proved.
+func flowAccounts(x executor, fc flowCtx, addr string) int {
+	if fc.stack.KnowledgeBase.Spec.Issuer.Shared == nil {
+		return flowDepRole(x, "identity", fc, addr)
+	}
+	password, ok := x.identityAdminPassword()
+	if !ok {
+		return 1
+	}
+	return flowRealm(x, fc, addr, password)
+}
+
 // flowIssuerStore: the shared issuer's PostgreSQL, for the knowledge base's
 // stack: one the launcher runs (runIssuerStore), served to the stack by it,
 // or one somebody else runs, verified as any daemon somebody else runs is.
@@ -234,10 +248,10 @@ func issuerServerEnv(fc flowCtx, e exposure, addr string) []string {
 func flowRealm(x executor, fc flowCtx, addr, password string) int {
 	rp := fc.plan.Roles["identity"]
 	e := x.exposure(addr)
-	// Resolved here and kept (per root, and the worker's key shared), so the
+	// Resolved here and kept (per root, and each worker's key shared), so the
 	// container that must PRESENT each credential reads the same value out of
 	// the same file rather than having it threaded through the start flow.
-	accounts, ok := realmAccountsOf(x, fc.kb)
+	accounts, ok := realmAccountsOf(x, fc.kb, fc.plan.Workers)
 	if !ok {
 		return 1
 	}
@@ -247,6 +261,11 @@ func flowRealm(x executor, fc flowCtx, addr, password string) int {
 	}
 	access, ok := x.updateAccounts(keycloakBase(e, rp.Port), realm, password, fc.kb.ident.resource(), accounts)
 	if !ok {
+		return 1
+	}
+	// Switching a worker off is a promise that it reads nothing more here.
+	if w := fc.plan.Workers.asked; w.turn == turnOff && access == realmClosed {
+		x.say(sayFail, "The worker %s is off, and its account in realm %s could not be locked: it can sign in there until the next start that reaches Keycloak as %s.", w.name, realm, keycloakAdminUser)
 		return 1
 	}
 	health := healthEndpoint("identity", rp.Driver, fc.plan, e)

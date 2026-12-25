@@ -233,10 +233,17 @@ func referenced(t *testing.T, schema map[string]any) map[string]any {
 	return schemaAt(t, file)
 }
 
-// splitField: a cli.json field, <method>.<path>, as its method and path.
-func splitField(field string) (string, []string) {
+// splitField: a cli.json field, <method>.<path>, as its method — one of
+// params', whose names are of two parts or three — and path; "" when it is of
+// none of them.
+func splitField(params map[string]string, field string) (string, []string) {
 	parts := strings.Split(field, ".")
-	return parts[0] + "." + parts[1], parts[2:]
+	for n := range parts {
+		if method := strings.Join(parts[:n], "."); params[method] != "" {
+			return method, parts[n:]
+		}
+	}
+	return "", nil
 }
 
 // Each command's options, as its parser's switches read them, are cli.json's,
@@ -280,10 +287,10 @@ func TestControlCLICensus(t *testing.T) {
 					t.Errorf("%s selects %s, which methods.json has none of", o.Name, o.Method)
 				}
 				for _, field := range o.Fields {
-					method, path := splitField(field)
+					method, path := splitField(params, field)
 					file, ok := params[method]
 					if !ok {
-						t.Errorf("%s maps %s, of %s, which methods.json has none of", o.Name, field, method)
+						t.Errorf("%s maps %s, which is of no method of methods.json", o.Name, field)
 						continue
 					}
 					if _, ok := schemaProperty(t, file, path); !ok {
@@ -366,7 +373,7 @@ func TestControlArgvCensus(t *testing.T) {
 		}
 		for flag, o := range cmd.Flags {
 			for _, field := range o.Fields {
-				method, path := splitField(field)
+				method, path := splitField(params, field)
 				reached := false
 				for _, sample := range sampleParams(t, params[method], path) {
 					text, _ := json.Marshal(sample)

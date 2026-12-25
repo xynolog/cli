@@ -51,7 +51,7 @@ func syncFixture(t *testing.T, admin *stubAdmin) string {
 		t.Setenv(serviceClientSecretEnv(svc), secretForTest(svc))
 	}
 	// This machine's worker key, kept where the launcher keeps it.
-	if !sharedCustody().put(NewUI(true), custodyWorkerKey, testWorkerKey().private) {
+	if !sharedCustody().put(NewUI(true), custodyWorkerKey(localWorker), testWorkerKey().private) {
 		t.Fatal("keeping the test worker key")
 	}
 	t.Chdir(t.TempDir())
@@ -206,7 +206,8 @@ func TestIdentityGrantPrintsWhatTheWorkersOwnerNeeds(t *testing.T) {
 		"Domain:     example.github.io:test-kb\n",
 		"Client id:  xynolog-worker-alice\n",
 		"Gateway:    "+gateway+"\n",
-		"xynolog worker kb add example.github.io:test-kb --gateway "+gateway+" --client-id xynolog-worker-alice\n")
+		"xynolog worker kb add example.github.io:test-kb --worker alice --gateway "+gateway+" --client-id xynolog-worker-alice\n",
+		"Identity:   did:web:example.github.io:test-kb:agents:"+subjectOf("xynolog-worker-alice")+"\n")
 	if strings.Contains(stdout, "Issuer") || strings.Contains(stdout, "--issuer") {
 		t.Errorf("the grant states an issuer; the gateway names the one it trusts:\n%s", stdout)
 	}
@@ -217,9 +218,9 @@ func TestIdentityGrantPrintsWhatTheWorkersOwnerNeeds(t *testing.T) {
 	}
 }
 
-// What a grant must not do is refused before the realm is reached: a label
-// that is the shared worker's, a key file holding a private key, or no
-// key at all.
+// What a grant must not do is refused before the realm is reached: a name that
+// is one of this machine's workers' given to another key, a name no worker can
+// have, a key file holding a private key, or no key at all.
 func TestIdentityGrantRefusesBeforeReachingTheRealm(t *testing.T) {
 	admin := newStubAdmin(t, fixtureKB(t).key(), correctRealm())
 	root := syncFixture(t, admin)
@@ -228,11 +229,12 @@ func TestIdentityGrantRefusesBeforeReachingTheRealm(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
-		{"grant", localWorkerLabel, "--key", keyFile(t, testWorkerKey()), "--root", root, "--config", "anthropic"},
+		{"grant", localWorker, "--key", keyFile(t, anotherMachineWorker(t, "", true).key), "--root", root, "--config", "anthropic"},
+		{"grant", "ollama-gemma", "--key", keyFile(t, testWorkerKey()), "--root", root, "--config", "anthropic"},
+		{"grant", "Alice", "--key", keyFile(t, testWorkerKey()), "--root", root, "--config", "anthropic"},
 		{"grant", "alice", "--key", private, "--root", root, "--config", "anthropic"},
 		{"grant", "alice", "--root", root, "--config", "anthropic"},
 		{"grant", "--key", keyFile(t, testWorkerKey()), "--root", root, "--config", "anthropic"},
-		{"revoke", localWorkerLabel, "--root", root, "--config", "anthropic"},
 	} {
 		if code, _, _ := identityOutput(t, args...); code != 1 {
 			t.Errorf("%v: exit %d, want 1", args, code)
@@ -258,7 +260,51 @@ func TestIdentityRevokeDeletesTheGrant(t *testing.T) {
 	}
 }
 
-func TestIdentityRevokeOfAnUnknownLabelFails(t *testing.T) {
+// This machine's own worker is no grant: revoking it is refused, and its
+// account stays.
+func TestIdentityRevokeOfThisMachinesOwnWorkerIsRefused(t *testing.T) {
+	admin := newStubAdmin(t, fixtureKB(t).key(), correctRealm())
+	root := syncFixture(t, admin)
+	code, _, stderr := identityOutput(t, "revoke", localWorker, "--root", root, "--config", "anthropic")
+	if code != 1 || len(admin.deleted) != 0 {
+		t.Errorf("exit %d, deleted %v", code, admin.deleted)
+	}
+	harness.MustContainAll(t, "stderr", stderr, "xynolog worker kb remove --worker local")
+}
+
+// `identity workers` names each worker somebody else runs, by the identity the
+// record knows it by, and none of this machine's.
+func TestIdentityWorkersListsTheWorkersOfOthers(t *testing.T) {
+	bob := workerRep("bob", anotherWorkerKey(t))
+	bob["enabled"] = false
+	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), workerRep("alice", anotherWorkerKey(t)), bob))
+	root := syncFixture(t, admin)
+	code, stdout, stderr := identityOutput(t, "workers", "--root", root, "--config", "anthropic")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+	agent := "  did:web:example.github.io:test-kb:agents:"
+	if want := "alice\n" + agent + subjectOf("xynolog-worker-alice") + "\nbob  (locked)\n" + agent + subjectOf("xynolog-worker-bob") + "\n"; !strings.HasSuffix(stdout, "\n"+want) {
+		t.Errorf("printed:\n%s\nwant:\n%s", stdout, want)
+	}
+}
+
+// A name this machine's worker had stays that worker's in the record, though it
+// was removed here: granted to somebody else's, the account would bring what
+// the first did with it.
+func TestAGrantDoesNotTakeOverAWorkerThisMachineRemoved(t *testing.T) {
+	old := anotherWorkerKey(t)
+	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), workerRep("cloud", old)))
+	root := syncFixture(t, admin)
+	changed(t, func(s *workerState) { s.registered("example.github.io:test-kb", "cloud", old.thumbprint) })
+	code, _, stderr := identityOutput(t, "grant", "cloud", "--key", keyFile(t, anotherMachineWorker(t, "", true).key), "--root", root, "--config", "anthropic")
+	if code != 1 || admin.keyOf("xynolog-worker-cloud") != old.thumbprint {
+		t.Errorf("exit %d, and the account holds %s, which was %s", code, admin.keyOf("xynolog-worker-cloud"), old.thumbprint)
+	}
+	harness.MustContainAll(t, "stderr", stderr, "another name")
+}
+
+func TestIdentityRevokeOfAnUnknownNameFails(t *testing.T) {
 	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), workerRep("bob", anotherWorkerKey(t))))
 	root := syncFixture(t, admin)
 
@@ -266,9 +312,9 @@ func TestIdentityRevokeOfAnUnknownLabelFails(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\nstderr:\n%s", code, stderr)
 	}
-	harness.MustContainAll(t, "stderr", stderr, "No worker is granted as alice", "Granted: bob")
+	harness.MustContainAll(t, "stderr", stderr, "lets in no worker called alice", "It lets in: bob")
 	if len(admin.deleted) != 0 {
-		t.Errorf("deleted %v for a label nothing was granted under", admin.deleted)
+		t.Errorf("deleted %v for a name nothing was granted under", admin.deleted)
 	}
 }
 
@@ -334,7 +380,7 @@ func TestIdentityGrantSaysWhatItDid(t *testing.T) {
 		held []map[string]any
 		want string
 	}{
-		{"the same key", []map[string]any{workerRep("alice", k.registeredKey)}, "alice is already granted this key (" + k.thumbprint + ")"},
+		{"the same key", []map[string]any{workerRep("alice", k.registeredKey)}, "alice is already granted this key"},
 		{"another key", []map[string]any{workerRep("alice", anotherWorkerKey(t))}, "updated xynolog-worker-alice: key now " + k.thumbprint},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -376,9 +422,9 @@ func TestIdentitySubcommandsRefuseWhatTheyDoNotTake(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"sync", "alice"}, "sync takes no argument"},
-		{[]string{"revoke"}, "revoke takes one label"},
-		{[]string{"revoke", "alice", "bob"}, "revoke takes one label"},
+		{[]string{"sync", "alice"}, "Unknown argument: alice"},
+		{[]string{"revoke"}, "revoke takes one name"},
+		{[]string{"revoke", "alice", "bob"}, "revoke takes one name"},
 		{[]string{"grant", "alice", "--key", filepath.Join(t.TempDir(), "absent.jwks")}, "Reading"},
 	} {
 		code, _, stderr := identityOutput(t, append(c.args, "--root", root, "--config", "anthropic")...)

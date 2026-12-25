@@ -20,7 +20,7 @@ import (
 	"github.com/xynolog/sdk/go/api"
 )
 
-const statusUsage = `Usage: xynolog status [--root <path|name>] [--repo <owner/name> [--refresh]] [--service <name>] [--runtime container|docker|podman] [--verbose] [--billing]
+const statusUsage = `Usage: xynolog status [--root <path|name>] [--repo <owner/name> [--refresh]] [--service <name> | --worker <name>] [--runtime container|docker|podman] [--verbose] [--billing]
 
 Reports, by what each service is part of:
 
@@ -35,14 +35,16 @@ Reports, by what each service is part of:
   ISSUER         the shared Keycloak and its PostgreSQL, which keep every
                  knowledge base's realm here
   KNOWLEDGE WORKERS
-                 the Browser and the worker, where people and agents work
+                 the Browser, and each worker with the knowledge bases it
+                 serves, where people and agents work
   PROVIDERS      inference and embedding, with the models each KB uses
   TELEMETRY      the collector, Jaeger and Prometheus
 
 The services in the last four serve every knowledge base, each shown once,
 naming the knowledge bases it serves when the report covers several.
 --service <name> shows that service's row alone: its runtime, state and the
-address it was asked at.
+address it was asked at. --service worker shows every worker's, and
+--worker <name> that one's.
 
 --verbose adds LAUNCHER PATHS: the launcher's own config, cache, log, state,
 staging and model-cache paths on this host, plus the persistent per-root
@@ -63,6 +65,7 @@ health, name ONE stack:
   xynolog status --root <path|name>    && echo local-up
   xynolog status --repo <owner/name>   && echo remote-up
   xynolog status --service gateway     && echo gateway-up
+  xynolog status --worker local        && echo worker-up
 
 Those forms exit 0 only when the named stack (or service) is healthy.
 
@@ -87,7 +90,7 @@ const serviceCell = 27
 // share. --verbose appends SESSIONS and LAUNCHER PATHS.
 func Status(args []string) int {
 	u := NewUI(false)
-	runtime, service, repoFlag, rootFlag := "", "", "", ""
+	runtime, service, worker, repoFlag, rootFlag := "", "", "", "", ""
 	refresh := false
 	verbose := false
 	billing := false
@@ -128,6 +131,13 @@ func Status(args []string) int {
 			}
 			service = v
 			i++
+		case "--worker":
+			v, ok := need()
+			if !ok {
+				return 1
+			}
+			worker = v
+			i++
 		case "--refresh":
 			refresh = true
 		case "--verbose", "-v":
@@ -148,6 +158,10 @@ func Status(args []string) int {
 			return 1
 		}
 	}
+	if worker != "" && (service != "" || repoFlag != "") {
+		u.Fail("--worker names one worker of this machine's; --service names a service, and --repo a remote stack.")
+		return 1
+	}
 	// --service browser asks about the Browser, which belongs to no stack, so
 	// it reads no stack's record.
 	if service == "browser" && repoFlag == "" {
@@ -164,6 +178,10 @@ func Status(args []string) int {
 			return 0
 		}
 		return 1
+	}
+	// The workers are the machine's too.
+	if service == "worker" && repoFlag == "" || worker != "" {
+		return statusOfWorkers(u, worker)
 	}
 	if repoFlag != "" && (rootFlag != "" || service != "") {
 		u.Fail("--repo names a remote stack; --root/--service name the local one.")
@@ -228,6 +246,11 @@ func Status(args []string) int {
 		return c
 	}
 
+	state, ok := keptWorkers(u)
+	if !ok {
+		return 1
+	}
+
 	healthy := true
 	if service != "" {
 		healthy = printServiceRows(u, views, service, ss.Shared, ceilings)
@@ -247,7 +270,7 @@ func Status(args []string) int {
 		printRootsPointer(u, localStacks(ss), cs)
 		for _, g := range serviceGroups {
 			if g.shared() {
-				healthy = printSharedGroup(u, g, views, ss, answers, ceilings) && healthy
+				healthy = printSharedGroup(u, g, views, ss, state, answers, ceilings) && healthy
 			}
 		}
 		healthy = printMachineServed(u, views, ss, answers) && healthy
@@ -469,6 +492,7 @@ func nameViews(views []stackView) {
 // statusRow: one role's row, as a stack's record and its runtime report it.
 type statusRow struct {
 	role         string
+	worker       string // for the role worker: which of the machine's workers it is
 	product      string // the product its driver names; "" when no driver is named
 	rt           string // where it runs: a runtime, external, host, or —
 	word         string // running, exited, reachable, unreachable, absent or unknown
@@ -481,9 +505,13 @@ type statusRow struct {
 	rec          *ServiceState // the stack's record of it; nil for one discovered by name
 }
 
-// label: the row's SERVICE cell — the role, and the product its driver names.
+// label: the row's SERVICE cell — the role, and the product its driver names,
+// or which worker it is.
 func (r statusRow) label() string {
-	if r.product == "" {
+	switch {
+	case r.worker != "":
+		return r.role + " " + r.worker
+	case r.product == "":
 		return r.role
 	}
 	return r.role + " (" + r.product + ")"
@@ -641,6 +669,113 @@ func issuerServerRow(ss *StackSet, answers *runtimeAnswers, views []stackView) (
 	}
 	r.healthy = roleHealthy("identity", rec.Endpoint)
 	return r, serves
+}
+
+// workerRow: a worker's row, and the knowledge bases the report covers that it
+// serves.
+type workerRow struct {
+	row    statusRow
+	serves []string
+}
+
+// workerRows: the row of each worker that serves a knowledge base, or whose
+// container is recorded, `local` first and the others by name, read from its
+// own record, with the knowledge bases of views it serves.
+func workerRows(ss *StackSet, state workerState, answers *runtimeAnswers, views []stackView) []workerRow {
+	names := map[string]bool{}
+	for name := range state.Workers {
+		names[name] = true
+	}
+	for _, container := range workerContainers(ss) {
+		names[workerIn(container)] = true
+	}
+	var rows []workerRow
+	for _, name := range workersInOrder(names) {
+		w := workerRow{row: readWorkerRow(ss, answers, name)}
+		for _, v := range views {
+			if v.st != nil && state.serves(name, domainOf(v.st.KBDid)) {
+				w.serves = append(w.serves, v.name)
+			}
+		}
+		rows = append(rows, w)
+	}
+	return rows
+}
+
+// readWorkerRow: the row of the worker name, read from its own record. Asked
+// where the start that ran it waits for it.
+func readWorkerRow(ss *StackSet, answers *runtimeAnswers, name string) statusRow {
+	container := workerContainer(name)
+	rec := ss.Shared[container]
+	r := statusRow{role: "worker", worker: name, rt: "—", rec: rec}
+	if rec == nil {
+		r.word, r.hint = "absent", "a start of a knowledge base it serves runs it (or: xynolog start --worker "+name+")"
+		return r
+	}
+	state, rt, unanswered := answers.inspect([]string{rec.Runtime}, sharedHandles(rec.Runtime, container, rec)[0], rec.Runtime)
+	if rt != "" {
+		r.rt = rt
+	}
+	r.word, r.probe, r.unknown = state, rec.Endpoint, unanswered
+	switch {
+	case r.unknown:
+		r.word = "unknown"
+	case r.word == "":
+		r.word = "absent"
+	}
+	r.healthy = roleHealthy("worker", rec.Endpoint)
+	return r
+}
+
+// noWorkerRow: what stands for the workers where there is none.
+func noWorkerRow() statusRow { return statusRow{role: "worker", unconfigured: true} }
+
+// statusOfWorkers: `status --service worker`, and `--worker name`: the row of
+// each worker, or of that one alone, with the knowledge bases of this machine's
+// recorded stacks it serves. The exit status is their health.
+func statusOfWorkers(u *UI, name string) int {
+	ss := LoadStackSet()
+	if ss.refuseUnreadable(u) {
+		return 1
+	}
+	state, ok := keptWorkers(u)
+	if !ok {
+		return 1
+	}
+	answers := askRuntimesOnce()
+	var views []stackView
+	for _, st := range localStacks(ss) {
+		views = append(views, stackView{st: st, key: rootKey(st.KBDid, st.KBRoot)})
+	}
+	nameViews(views)
+	rows := workerRows(ss, state, answers, views)
+	if name != "" {
+		rows = slices.DeleteFunc(rows, func(w workerRow) bool { return w.row.worker != name })
+		if len(rows) == 0 {
+			workers, ok := machineWorkerList(u)
+			if !ok {
+				return 1
+			}
+			if _, err := workerCalled(name, workers); err != nil {
+				refuseWorkers(u, err)
+				return 1
+			}
+			rows = []workerRow{{row: readWorkerRow(ss, answers, name)}}
+		}
+	}
+	printRowHeader()
+	if len(rows) == 0 {
+		printRow(u, noWorkerRow(), nil)
+	}
+	code := 0
+	for _, w := range rows {
+		printRow(u, w.row, w.serves)
+		if !w.row.healthy {
+			code = 1
+		}
+	}
+	answers.warnUnknown(u)
+	return code
 }
 
 // machineServedRow: the row of the machine's container for role, one of
@@ -926,7 +1061,7 @@ type sharedRow struct {
 // covers more than one, with the models each uses beneath it. Returns
 // whether every counted one is healthy. The Browser is reported and never
 // counted: a stack is healthy whether or not anyone is viewing it.
-func printSharedGroup(u *UI, g serviceGroup, views []stackView, ss *StackSet, answers *runtimeAnswers, ceilings func(stackView) modelCeilings) bool {
+func printSharedGroup(u *UI, g serviceGroup, views []stackView, ss *StackSet, state workerState, answers *runtimeAnswers, ceilings func(stackView) modelCeilings) bool {
 	u.Section(strings.ToUpper(strings.ReplaceAll(string(g.name), "-", " ")))
 	printRowHeader()
 	healthy := true
@@ -945,6 +1080,23 @@ func printSharedGroup(u *UI, g serviceGroup, views []stackView, ss *StackSet, an
 				serves = nil
 			}
 			printRow(u, r, serves)
+			continue
+		}
+		if role == "worker" {
+			// Counted when it serves a knowledge base the report covers.
+			rows := workerRows(ss, state, answers, views)
+			if len(rows) == 0 {
+				printRow(u, noWorkerRow(), nil)
+			}
+			for _, w := range rows {
+				if len(w.serves) > 0 {
+					healthy = healthy && w.row.healthy
+				}
+				if len(views) < 2 {
+					w.serves = nil
+				}
+				printRow(u, w.row, w.serves)
+			}
 			continue
 		}
 		rows, unconfigured := sharedRowsOf(role, views, ss)
@@ -1432,7 +1584,7 @@ func printLauncherPaths(u *UI) {
 		row("data", data, "each knowledge base's stores and kept secrets")
 	}
 	if shared := sharedStateDir(); shared != "" {
-		row("shared", shared, "kept for every knowledge base here: the worker's key, and the shared issuer's passwords and store")
+		row("shared", shared, "kept for every knowledge base here: the workers' keys and what each serves, and the shared issuer's passwords and store")
 		if uses, total, any := storeUse(shared, true); any {
 			more(humanBytes(total) + " on disk, the issuer's store among it:")
 			for _, use := range uses {

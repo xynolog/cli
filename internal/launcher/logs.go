@@ -15,7 +15,7 @@ import (
 	"github.com/xynolog/sdk/go/api"
 )
 
-var logsUsage = fmt.Sprintf(`Usage: xynolog logs [--service <name>] [--root <path>] [--runtime container|docker|podman] [--repo <owner/name>]
+var logsUsage = fmt.Sprintf(`Usage: xynolog logs [--service <name> | --worker <name>] [--root <path>] [--runtime container|docker|podman] [--repo <owner/name>]
 
 A bare invocation follows the stack of the knowledge base you stand in, else
 the lone forwarded codespace stack, else the knowledge base you stand in by
@@ -24,12 +24,16 @@ stack here, else the lone recorded codespace; with several, say which.
 --root targets a knowledge base's stack, --repo a codespace stack; --runtime
 targets a local runtime.
 
-Follow the Xynolog service logs, one [svc]-prefixed stream per service.
+Follow the Xynolog service logs, one [svc]-prefixed stream per service, and one
+[worker <name>] for each worker.
 Ctrl+C stops *following* — it does not stop the stack (that's xynolog stop).
 
-By default follows Xynolog's own services (%s). With
---service <name>, follow any ONE service including the infrastructure roles:
+By default follows Xynolog's own services (%s),
+and of the workers those that serve the knowledge base. With --service <name>,
+follow any ONE service including the infrastructure roles:
 %s.
+--service worker follows every worker, and --worker <name> just that one, as
+xynolog worker list names it.
 
 The runtime and container identities come from the recorded stack state when
 present (--runtime overrides); otherwise the stack is discovered by
@@ -54,6 +58,7 @@ func Logs(args []string) int {
 	u := NewUI(false)
 	runtime := ""
 	service := ""
+	worker := ""
 	repoFlag := ""
 	rootFlag := ""
 	for i := 0; i < len(args); i++ {
@@ -86,6 +91,13 @@ func Logs(args []string) int {
 			}
 			service = args[i+1]
 			i++
+		case "--worker":
+			if i+1 >= len(args) {
+				u.Fail("Missing value for --worker")
+				return 1
+			}
+			worker = args[i+1]
+			i++
 		case "--help", "-h":
 			fmt.Print(logsUsage)
 			return 0
@@ -94,44 +106,73 @@ func Logs(args []string) int {
 			return 1
 		}
 	}
-	src, ok := logSources(u, runtime, service, repoFlag, rootFlag)
+	src, ok := logSources(u, runtime, service, worker, repoFlag, rootFlag)
 	if !ok {
 		return 1
 	}
-	fmt.Printf("Following %s — Ctrl+C stops following (xynolog stop stops the stack)\n", strings.Join(src.follow, " · "))
+	var names []string
+	for _, f := range src.follow {
+		names = append(names, f.name())
+	}
+	fmt.Printf("Following %s — Ctrl+C stops following (xynolog stop stops the stack)\n", strings.Join(names, " · "))
 
 	// Ctrl+C: stop following, never the stack.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	followLogs(ctx, src, func(service, stream, line string) {
-		fmt.Println("[" + service + "] " + line)
+	followLogs(ctx, src, func(of followed, stream, line string) {
+		fmt.Println("[" + of.name() + "] " + line)
 	})
 	return 0
 }
 
 // logSource: the containers a follow reads, and where.
 type logSource struct {
-	// follow: the services followed, in order.
-	follow []string
-	// handles: each service's container handle.
-	handles map[string]string
+	// follow: the containers followed, in order.
+	follow []followed
 	// runtime: the runtime the containers run under; csName, for a
 	// codespace's, the codespace they run in instead.
 	runtime, csName string
 }
 
-// command: the process that follows service's container.
-func (src logSource) command(service string) *exec.Cmd {
-	if src.csName != "" {
-		return exec.Command("gh", "codespace", "ssh", "-c", src.csName, "--", "docker", "logs", "--follow", src.handles[service])
-	}
-	return exec.Command(src.runtime, "logs", "--follow", src.handles[service])
+// followed: a container a follow reads.
+type followed struct {
+	service string
+	worker  string // for the service worker: which one it is
+	handle  string // the container's own ID, or its name
 }
 
-// logSources: the containers a follow of service (every Xynolog service the
-// stack runs, when "") reads, of the stack runtime, repo and root name as
-// xynolog logs takes them. ok=false: refused, and said.
-func logSources(u *UI, runtime, service, repoFlag, rootFlag string) (logSource, bool) {
+// name: what a line of it is headed by.
+func (f followed) name() string {
+	if f.worker == "" {
+		return f.service
+	}
+	return f.service + " " + f.worker
+}
+
+// command: the process that follows f's container.
+func (src logSource) command(f followed) *exec.Cmd {
+	if src.csName != "" {
+		return exec.Command("gh", "codespace", "ssh", "-c", src.csName, "--", "docker", "logs", "--follow", f.handle)
+	}
+	return exec.Command(src.runtime, "logs", "--follow", f.handle)
+}
+
+// logSources: the containers a follow of service, or of the one worker named
+// (every Xynolog service the stack runs, and every worker that serves it, when
+// both are ""), reads, of the stack runtime, repo and root name as xynolog logs
+// takes them. ok=false: refused, and said.
+func logSources(u *UI, runtime, service, worker, repoFlag, rootFlag string) (logSource, bool) {
+	if worker != "" {
+		if service != "" {
+			u.Refuse(api.ControlErrorCodeInvalidRequest, "--worker and --service are contradictory: follow one worker, or one service.")
+			return logSource{}, false
+		}
+		if !workerName.MatchString(worker) {
+			u.Refuse(api.ControlErrorCodeInvalidParams, "%q is no worker's name: one to forty lowercase letters, digits and inner hyphens.", worker)
+			return logSource{}, false
+		}
+		service = "worker"
+	}
 	if service != "" {
 		if !knownRole(service) {
 			u.Refuse(api.ControlErrorCodeInvalidService, "Unknown --service '%s' (expected: %s)", service, roleList)
@@ -265,42 +306,91 @@ func logSources(u *UI, runtime, service, repoFlag, rootFlag string) (logSource, 
 	// The default set is the services this stack runs: one its config gives
 	// nothing to do has no container to follow, and is refused only when
 	// asked for by name.
-	src := logSource{handles: map[string]string{}, runtime: rt, csName: csName}
+	src := logSource{runtime: rt, csName: csName}
+	services := logServices
 	if service != "" {
-		src.follow = []string{service}
-	} else {
-		for _, svc := range logServices {
-			if st != nil && st.Services[svc].Provided == providedNone {
-				continue
-			}
-			src.follow = append(src.follow, svc)
-		}
+		services = []string{service}
 	}
-	for _, svc := range src.follow {
-		if csName != "" { // codespace: wire-level names, no per-service record
-			src.handles[svc] = roleContainer(svc, key)
-			continue
+	for _, svc := range services {
+		switch {
+		case svc == "worker":
+			workers, ok := followedWorkers(u, src, st, service, worker)
+			if !ok {
+				return logSource{}, false
+			}
+			src.follow = append(src.follow, workers...)
+		case csName != "": // codespace: wire-level names, no per-service record
+			src.follow = append(src.follow, followed{service: svc, handle: roleContainer(svc, key)})
+		case service == "" && st != nil && st.Services[svc].Provided == providedNone:
+		default:
+			h, ok := handleFor(svc)
+			if !ok {
+				return logSource{}, false
+			}
+			src.follow = append(src.follow, followed{service: svc, handle: h})
 		}
-		h, ok := handleFor(svc)
-		if !ok {
-			return logSource{}, false
-		}
-		src.handles[svc] = h
 	}
 	return src, true
 }
 
+// followedWorkers: the workers a follow reads: the one named, else, asked for
+// the service worker, every one recorded here, else those of them that serve
+// the knowledge base of st. A codespace keeps its own record, so of its workers
+// only its own knowledge base's is known here, unless one is named.
+func followedWorkers(u *UI, src logSource, st *StackState, service, named string) ([]followed, bool) {
+	if src.csName != "" {
+		if named == "" {
+			named = localWorker
+		}
+		return []followed{{service: "worker", worker: named, handle: workerContainer(named)}}, true
+	}
+	ss := LoadStackSet()
+	var out []followed
+	if named != "" {
+		container := workerContainer(named)
+		if ss.Shared[container] == nil {
+			workers, ok := machineWorkerList(u)
+			if !ok {
+				return nil, false
+			}
+			if _, err := workerCalled(named, workers); err != nil {
+				refuseWorkers(u, err)
+				return nil, false
+			}
+			u.Refuse(api.ControlErrorCodeInvalidService, "The worker %s does not run here — nothing to follow.", named)
+			return nil, false
+		}
+		return []followed{{service: "worker", worker: named, handle: sharedHandles(src.runtime, container, ss.Shared[container])[0]}}, true
+	}
+	state, ok := keptWorkers(u)
+	if !ok {
+		return nil, false
+	}
+	for _, container := range workerContainers(ss) {
+		name := workerIn(container)
+		if service == "" && st != nil && !state.serves(name, domainOf(st.KBDid)) {
+			continue
+		}
+		out = append(out, followed{service: "worker", worker: name, handle: sharedHandles(src.runtime, container, ss.Shared[container])[0]})
+	}
+	if service != "" && len(out) == 0 {
+		u.Refuse(api.ControlErrorCodeInvalidService, "No worker runs here — nothing to follow.")
+		return nil, false
+	}
+	return out, true
+}
+
 // followLogs follows each of src's containers until each ends, or ctx is
 // done, which stops following and never the stack. Each line goes to emit,
-// one at a time, with the service it is of and the stream it was on: each
+// one at a time, with the container it is of and the stream it was on: each
 // container's stderr is followed too — crash traces and uncaught exceptions
 // land there, and they're exactly what a log follower exists to show.
-func followLogs(ctx context.Context, src logSource, emit func(service, stream, line string)) {
+func followLogs(ctx context.Context, src logSource, emit func(of followed, stream, line string)) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var cmds []*exec.Cmd
-	for _, svc := range src.follow {
-		cmd := src.command(svc)
+	for _, f := range src.follow {
+		cmd := src.command(f)
 		stdout, err1 := cmd.StdoutPipe()
 		stderr, err2 := cmd.StderrPipe()
 		if err1 != nil || err2 != nil {
@@ -312,16 +402,16 @@ func followLogs(ctx context.Context, src logSource, emit func(service, stream, l
 		cmds = append(cmds, cmd)
 		for stream, pipe := range map[string]io.Reader{"stdout": stdout, "stderr": stderr} {
 			wg.Add(1)
-			go func(service, stream string, r io.Reader) {
+			go func(of followed, stream string, r io.Reader) {
 				defer wg.Done()
 				sc := bufio.NewScanner(r)
 				sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 				for sc.Scan() {
 					mu.Lock()
-					emit(service, stream, sc.Text())
+					emit(of, stream, sc.Text())
 					mu.Unlock()
 				}
-			}(svc, stream, pipe)
+			}(f, stream, pipe)
 		}
 	}
 

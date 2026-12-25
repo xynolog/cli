@@ -198,7 +198,7 @@ func TestLibrarianEnginesAreReachedWhereTheWorkersEnginesAre(t *testing.T) {
 	st.Inference.Spec.Engines.Jobs.Mark.Tagging = anthropicHaiku()
 	p := placed(t, st)
 	doc := librarianDocumentOf(t, p)
-	engines, err := workerEngines(p)
+	engines, err := workerEngines(p, localDefinition(st)[0])
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,8 +46,11 @@ func (o startOptions) readsConfig() bool {
 // asked: the flag and name that chose a start of some services, as its
 // messages name them.
 func (o startOptions) asked() string {
-	if o.group.name != "" {
+	switch {
+	case o.group.name != "":
 		return "--group " + string(o.group.name)
+	case o.worker.name != "":
+		return "--worker " + o.worker.name
 	}
 	return "--service " + o.starts[0].role
 }
@@ -72,6 +75,7 @@ type startOptions struct {
 	// asked for); nil for a start of the whole stack.
 	starts      []groupMember
 	group       serviceGroup // --group: the group asked for
+	worker      workerAsked  // --worker: the one worker asked for, and what becomes of it here first
 	root        string       // --root: KB root by path or registered basename
 	repo        string       // --repo: owner/name (codespace placement only)
 	csName      string       // --codespace: instance disambiguator (codespace placement only)
@@ -103,6 +107,9 @@ Options:
                         %s.
                         Reads its own credential from this root's state;
                         OTel export is enabled iff the collector is up.
+  --worker <name>       Start (restart) just this one worker, as xynolog worker
+                        list names it. It has to be on at the knowledge base:
+                        xynolog worker kb add --worker <name>
   --group <name>        Start (restart) one group of services, as xynolog
                         status names them:
                         %s.
@@ -189,6 +196,11 @@ func Start(u *UI, args []string) int {
 		u.Refuse(api.ControlErrorCodeInvalidRequest, "%s", errMsg)
 		return 1
 	}
+	return start(u, opts)
+}
+
+// start runs the start opts states, saying what it does through u.
+func start(u *UI, opts startOptions) int {
 	// The record decides what a bare start even MEANS (local or a recorded
 	// codespace) and whether preflight is about to tear down a stack that is
 	// already up under another runtime. Read as "this machine has nothing",
@@ -337,6 +349,7 @@ func Start(u *UI, args []string) int {
 	var plan *launchPlan
 	// The knowledge base's port block, which its first start keeps.
 	block := portBlockOf(root)
+	first := !startedBefore(root)
 	if configNeeded {
 		if _, err := os.Stat(filepath.Join(root, stack.InferencePath(opts.configName))); err != nil {
 			u.Fail("Config not found: %s", stack.InferencePath(opts.configName))
@@ -360,10 +373,21 @@ func Start(u *UI, args []string) int {
 		if !ok {
 			return 1
 		}
-		if plan, err = derivePlan(st, issuer, vectors, kb.key(), block); err != nil {
+		pool, ok := readWorkerPoolDocument(u, opts.dryRun)
+		if !ok {
+			return 1
+		}
+		workers, err := workersAt(kb, st, pool, !first, opts.worker)
+		if err != nil {
+			refuseWorkers(u, err)
+			return 1
+		}
+		if plan, err = derivePlan(st, issuer, vectors, kb.key(), block, workers.on); err != nil {
 			u.Fail("%v", err)
 			return 1
 		}
+		plan.Workers = workers
+		plan.runWorkerAs(pool)
 		if refuseSharedBroker(u, kb, st) {
 			return 1
 		}
@@ -466,30 +490,20 @@ func Start(u *UI, args []string) int {
 	if !ok {
 		return 1
 	}
-	// A full start, and a start of the worker, reconcile the shared worker
-	// with its list (flowWorker): planned here, before anything runs, so the
-	// keys this start resolves are those its list names (workerSecrets), and
-	// the refusal of this knowledge base among the added ones comes first. The
-	// worker runs as the shared worker document says. ownVars: the
-	// variables this knowledge base's own documents name, for the refusal of
-	// one that only another on the list names.
-	var ownVars []string
-	if plan != nil && (opts.starts == nil || (opts.includes("worker") && plan.runs("worker"))) {
-		ownVars = secretsRead(placement{st: st, plan: plan}, opts.includes)
-		gatewayPort := exposure{rt: rt, lan: lan}.containersPort("gateway", plan.GatewayPort, plan.GatewayPort)
-		serving, err := planWorkerServing(ident.domain(), gatewayPort)
-		if err != nil {
+	// A full start, and a start of workers, bring the machine's workers to
+	// what the documents say (flowWorkers): planned here, before anything runs,
+	// so the keys this start resolves are those the workers it runs need.
+	if plan != nil && opts.includes("worker") {
+		if opts.starts != nil && plan.Workers.runsNone() {
+			u.Fail("%v", plan.Workers.errNoWorker(st))
+			return 1
+		}
+		if err := plan.Workers.place(exposure{rt: rt, lan: lan}.containersPort("gateway", plan.GatewayPort, plan.GatewayPort)); err != nil {
 			u.Fail("%v", err)
 			return 1
 		}
-		plan.Serving = serving
-		if plan.workerRuns() {
-			workers, ok := readWorkerPoolDocument(u, opts.dryRun)
-			if !ok {
-				return 1
-			}
-			workers.tellWhenBehind(u)
-			plan.runWorkerAs(workers)
+		if len(plan.Workers.runs) > 0 {
+			plan.Worker.tellWhenBehind(u)
 		}
 	}
 	if plan != nil {
@@ -508,10 +522,14 @@ func Start(u *UI, args []string) int {
 	}
 	// A role started alone reaches only for the variables it reads, so no
 	// provider prompt asks for a secret it never uses.
-	var vars []string
-	var serving workerServing
+	// Its refusal of one that is not set names the worker it is for, when
+	// nothing else reads it (ownVars).
+	var vars, ownVars []string
+	var workers workersPlan
 	if st != nil {
-		vars, serving = secretsRead(placement{st: st, plan: plan}, opts.includes), plan.Serving
+		p := placement{st: st, plan: plan}
+		vars, workers = secretsRead(p, opts.includes), plan.Workers
+		ownVars = secretsRead(p, func(role string) bool { return role != "worker" && opts.includes(role) })
 	}
 	// Before any secret is read: the runtime answers (a group's start asked
 	// it above), and each image built on this machine is here. Every document
@@ -525,7 +543,7 @@ func Start(u *UI, args []string) int {
 			return 1
 		}
 	}
-	userEnv, ok := resolveUserEnv(u, vars, opts.dryRun, serving, ownVars)
+	userEnv, ok := resolveUserEnv(u, vars, opts.dryRun, workers, ownVars)
 	if !ok {
 		return 1
 	}
@@ -550,10 +568,11 @@ func Start(u *UI, args []string) int {
 			needs = append(needs, servicePortNeeds(m.role, plan, browser, exposure{rt: rt, lan: lan})...) // nil-plan-safe (browser, traces)
 		}
 	} else {
-		// The stack's, and the shared issuer's, which a full start (it always
-		// has a plan) claims when it runs the server rather than keeping it.
+		// The stack's, the shared issuer's, which a full start (it always has a
+		// plan) claims when it runs the server rather than keeping it, and
+		// each worker's.
 		e := exposure{rt: rt, lan: lan}
-		needs = slices.Concat(planPortChecks(plan, e), rolePortNeeds(plan, "identity-store", e), rolePortNeeds(plan, "identity", e))
+		needs = slices.Concat(planPortChecks(plan, e), rolePortNeeds(plan, "identity-store", e), rolePortNeeds(plan, "identity", e), plan.Workers.needs)
 	}
 	if refuseOtherStacks(u, LoadStackSet(), kb, st, plan, needs) {
 		return 1
@@ -562,6 +581,10 @@ func Start(u *UI, args []string) int {
 		if err := keepPortBlock(kb, plan.Block); err != nil {
 			u.Fail("%v.", err)
 			fmt.Fprintln(os.Stderr, "  Start again: a new start plans on a block no other knowledge base keeps.")
+			return 1
+		}
+		if err := plan.Workers.keepTurns(); err != nil {
+			u.Fail("Keeping which workers are on here: %v", err)
 			return 1
 		}
 	}
@@ -682,11 +705,10 @@ func runningFor(u *UI, kb kbRoot, rt string, plan *launchPlan) (func(role string
 // service handed them, or the launcher reading them itself (secretsRead). The
 // environment always wins; a registered secret source (xynolog settings
 // secret) is consulted only for vars the environment doesn't provide, with the
-// reach announced BEFORE it happens. A dry run reaches for nothing. serving is
-// the worker's list a start leaves, and ownVars the variables the knowledge
-// base's own documents name: a variable only another on the list names is
-// refused as that one's.
-func resolveUserEnv(u *UI, vars []string, dryRun bool, serving workerServing, ownVars []string) ([]string, bool) {
+// reach announced BEFORE it happens. A dry run reaches for nothing. workers are
+// this start's, and ownVars the variables something else of it reads: one that
+// only a worker needs is refused as that worker's.
+func resolveUserEnv(u *UI, vars []string, dryRun bool, workers workersPlan, ownVars []string) ([]string, bool) {
 	var userEnv []string
 	secrets := loadRoots().Secrets
 	for _, v := range vars {
@@ -721,9 +743,10 @@ func resolveUserEnv(u *UI, vars []string, dryRun bool, serving workerServing, ow
 			}
 		}
 		if val == "" {
-			if kb, ok := serving.keyNamer(v); ok && !contains(ownVars, v) {
-				u.Fail("%s, which the shared worker serves, names the variable %s for an engine's key (fromEnv), and it is not set in the environment.", kb, v)
-				fmt.Fprintf(os.Stderr, "  Export it, register a secret source once (xynolog settings secret set %s), or stop serving it (xynolog worker kb remove %s).\n", v, kb)
+			if k, ok := workers.namer(v); ok && !contains(ownVars, v) {
+				u.Fail("%s is not set in the environment, and %s names it for an engine's key (fromEnv).", v, k.by)
+				fmt.Fprintf(os.Stderr, "  Export it, or register a secret source once:  xynolog settings secret set %s\n", v)
+				fmt.Fprintf(os.Stderr, "  %s\n", k.remedy)
 				return nil, false
 			}
 			u.Fail("The knowledge base's documents name the variable %s (fromEnv), and it is not set in the environment.", v)
@@ -1047,7 +1070,7 @@ func dispatcherArgs(key string, stage string, e exposure, port int, clientSecret
 	return append(a, img)
 }
 
-// workerArgs: the shared worker claims jobs and calls the models. It
+// workerArgs: the worker name claims jobs and calls the models. It
 // mounts no piece of any knowledge base and no state: each gateway is its
 // route to that knowledge base's bus and to a resource's bytes. It reads a
 // resolved configuration document (workerdoc.go), kept at document with the
@@ -1055,21 +1078,22 @@ func dispatcherArgs(key string, stage string, e exposure, port int, clientSecret
 // so it is handed no *_HOST variables and no copy of a KB's documents: the
 // document carries every address already, the client it signs in as at each
 // knowledge base, and the variable holding each provider's key
-// (workerSecrets), which arrives among the user's. It keeps the issuer's host
-// entry, because it signs in at a local knowledge base's issuer by name.
-func workerArgs(document string, e exposure, clientKey, img, mem string, userEnv, otel []string) []string {
-	port := xynologDescriptor("worker").ports[0].port
-	a := []string{"run", "-d", "--name", sharedContainer("worker"), // no --rm: see providedRunArgs
+// (workersPlan.secretsOf), which arrives among the user's. It keeps the
+// issuer's host entry, because it signs in at a local knowledge base's issuer
+// by name. Every worker listens on one port inside its container, and is
+// published on its own. What it exports says which it is.
+func workerArgs(name, document string, e exposure, port int, clientKey, img, mem string, userEnv, otel []string) []string {
+	a := []string{"run", "-d", "--name", workerContainer(name), // no --rm: see providedRunArgs
 		"--memory", mem}
-	a = append(a, e.publish("--publish", "worker", port, port)...)
+	a = append(a, e.publish("--publish", "worker", port, xynologDescriptor("worker").ports[0].port)...)
 	a = append(a, "--volume", document+":"+workerDocumentTarget+":ro")
 	a = append(a, userEnv...)
 	a = append(a, otel...)
 	a = append(a, identityHostArgs(e.rt, e.addr)...)
-	// The worker key it signs each sign-in with (workerkey.go), at every
-	// knowledge base it serves: no secret is sent. Which client it signs in
-	// as at each is that knowledge base's entry in its document.
-	a = append(a, "--env", "XYNOLOG_OIDC_CLIENT_KEY="+clientKey)
+	// The key it signs each sign-in with (workerkey.go), at every knowledge
+	// base it serves: no secret is sent. Which client it signs in as at each is
+	// that knowledge base's entry in its document.
+	a = append(a, "--env", "XYNOLOG_OIDC_CLIENT_KEY="+clientKey, "--env", "OTEL_SERVICE_NAME="+workerClientID(name))
 	a = append(a, superviseEnv()...)
 	return append(a, img)
 }

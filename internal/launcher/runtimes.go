@@ -300,7 +300,7 @@ func (x *planExec) preflight(images []string) {
 }
 
 // startImages: the images of Xynolog's own a start runs: each of the stack's
-// services it starts, the worker's when it runs, and the Browser's.
+// services it starts, the workers' when one runs, and the Browser's.
 func startImages(plan *launchPlan, browser browserDocument, opts startOptions) []string {
 	var images []string
 	if plan != nil {
@@ -309,7 +309,7 @@ func startImages(plan *launchPlan, browser browserDocument, opts startOptions) [
 				images = append(images, plan.Images[svc])
 			}
 		}
-		if plan.workerRuns() && opts.includes("worker") {
+		if len(plan.Workers.runs) > 0 && opts.includes("worker") {
 			images = append(images, plan.Images["worker"])
 		}
 	}

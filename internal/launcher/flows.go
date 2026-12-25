@@ -111,10 +111,15 @@ func daemonLaunchEnv(fc flowCtx, role string, rp rolePlan) ([]string, error) {
 // itself keeps every resolved value: the launcher's own reads (the gateway's
 // document, the remote-model check) need them.
 func (fc flowCtx) envFor(svc string) []string {
+	return fc.envOf(fc.plan.ServiceVars[svc])
+}
+
+// envOf: the --env pairs of userEnv that names names.
+func (fc flowCtx) envOf(names []string) []string {
 	var out []string
 	for i := 0; i+1 < len(fc.userEnv); i += 2 {
 		name, _, _ := strings.Cut(fc.userEnv[i+1], "=")
-		if contains(fc.plan.ServiceVars[svc], name) {
+		if contains(names, name) {
 			out = append(out, fc.userEnv[i], fc.userEnv[i+1])
 		}
 	}
@@ -171,10 +176,10 @@ func flowFullStart(x executor, fc flowCtx) int {
 			services = append(services, svc)
 		}
 	}
-	// The worker's is verified with them, and pulled by its own flow, only as
-	// it restarts.
+	// The workers' is verified with them, and pulled by their own flow, only
+	// as one restarts.
 	verified := services
-	if fc.plan.workerRuns() {
+	if len(fc.plan.Workers.runs) > 0 {
 		verified = append(slices.Clone(services), "worker")
 	}
 	if !verifyStackImages(x, fc, verified) {
@@ -187,7 +192,7 @@ func flowFullStart(x executor, fc flowCtx) int {
 	//
 	// The sweep is this knowledge base's stack alone: another's runs under
 	// names of its own. The shared containers are not in it — the
-	// telemetry, the worker, the issuer, the shared Ollama and the Browser
+	// telemetry, the workers, the issuer, the shared Ollama and the Browser
 	// serve every KB here, and each is kept or replaced from its own record
 	// by its own flow (flowShared, flowIssuer, flowOllama, flowBrowser).
 	prior := stackContainers(fc.kb.key())
@@ -323,9 +328,9 @@ func flowFullStart(x executor, fc flowCtx) int {
 		return code
 	}
 
-	// The shared worker, from its list as this start leaves it: after the
-	// dispatcher, whose queue it claims from.
-	if code := flowWorker(x, fc, addr, otel); code != 0 {
+	// The workers, from their lists as this start leaves them: after the
+	// dispatcher, whose queue they claim from.
+	if code := flowWorkers(x, fc, addr, otel); code != 0 {
 		return code
 	}
 
@@ -424,9 +429,14 @@ func recordedAs(rec *ServiceState, doc browserDocument) bool {
 }
 
 // sharedRun: one of the containers the launcher runs for every knowledge base here — the
-// telemetry's and the worker — as this start would run it.
+// telemetry's and each worker's — as this start would run it.
 type sharedRun struct {
 	role, driver string
+	container    string
+	label        string // what it is called: its role, and a worker's name
+	alone        string // the flag and name that stop it alone
+	health       string // where it answers
+	needs        []portNeed
 	ready        string // what is said once it answers
 	// image: what it runs. memory: the ceiling it runs with, kept in its
 	// record; none for the telemetry, which runs with no ceiling of ours.
@@ -438,15 +448,24 @@ type sharedRun struct {
 	// only as it (re)starts; no file for one that reads none.
 	file, config string
 	args         func(e exposure, configPath string) []string
-	// notThisKB: it runs for every knowledge base here, and this start's knowledge base is
-	// not among what it serves, so the stack's record of the role is not its.
-	notThisKB bool
+	// served: whether this start's stack records it as serving the role. No
+	// stack keeps which workers serve it: workerstate.go does.
+	served bool
+}
+
+// telemetryRun: the container of role, one of telemetryRoles, run by driver.
+func telemetryRun(fc flowCtx, role, driver string, e exposure) sharedRun {
+	return sharedRun{
+		role: role, driver: driver, container: sharedContainer(role), label: role, alone: "--service " + role,
+		health: healthEndpoint(role, driver, fc.plan, e), needs: stackPortNeeds(role),
+		image: descriptorFor(role, driver).image, served: true,
+	}
 }
 
 // flowShared: a container the launcher runs for every knowledge base here rather than for
 // one stack (each record is shared, in StackSet.Shared): the
 // telemetry — one collector takes every KB's signals, each labelled with the
-// KB that sent it, with Jaeger and Prometheus behind it — and the worker,
+// KB that sent it, with Jaeger and Prometheus behind it — and each worker,
 // which serves every KB on its list. A start keeps a running one when its
 // record says it runs under this start's runtime, answers where this start
 // would probe it and has the memory this start would give it, its config file
@@ -455,10 +474,9 @@ type sharedRun struct {
 // says it runs, and run afresh. Its caller says what it is (banner).
 func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 	d := descriptorFor(m.role, m.driver)
-	name := sharedContainer(m.role)
+	name, health := m.container, m.health
 	rec := x.sharedRecord(name)
 	e := x.exposure(addr)
-	health := healthEndpoint(m.role, m.driver, fc.plan, e)
 	memoryClause := ""
 	if m.memory != "" {
 		memoryClause = " with " + m.memory
@@ -468,9 +486,9 @@ func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 		configClause = ", its " + m.file + " is what this start writes,"
 	}
 	x.note("%s: keep %s if its record says %s under %s%s%s and it runs %s; else stop/rm it, then run it",
-		m.role, name, health, x.rtName(), memoryClause, configClause, m.image)
+		m.label, name, health, x.rtName(), memoryClause, configClause, m.image)
 	served := func() {
-		if !m.notThisKB {
+		if m.served {
 			x.servedByShared(m.role, name, health, m.driver)
 		}
 	}
@@ -479,17 +497,16 @@ func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 			(m.file == "" || x.sharedConfigCurrent(m.file, m.config)) && x.containerCurrent(name, m.image)
 	},
 		func() int {
-			x.say(sayOK, "%s — %s already running %s", m.role, d.display,
-				x.dim("(kept: it serves every KB here; xynolog stop --service "+m.role+" stops it)"))
+			x.say(sayOK, "%s — %s already running %s", m.label, d.display,
+				x.dim("(kept: it serves every KB here; xynolog stop "+m.alone+" stops it)"))
 			served()
 			return 0
 		},
 		func() int {
-			needs := stackPortNeeds(m.role)
 			if x.stopShared(name, rec) {
-				x.settle(portNumbers(needs)...)
+				x.settle(portNumbers(m.needs)...)
 			}
-			if !x.portChecks(needs) {
+			if !x.portChecks(m.needs) {
 				return 1
 			}
 			if m.pull && !locallyBuilt(m.image) && !x.pull(m.image) {
@@ -505,16 +522,16 @@ func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 			args := m.args(e, path)
 			id, ok := x.runDetached(args)
 			if !ok {
-				x.say(sayFail, "%s (%s) failed to start.", m.role, d.display)
+				x.say(sayFail, "%s (%s) failed to start.", m.label, d.display)
 				return 1
 			}
-			waited, ok := x.waitHTTP(m.role+" ("+d.display+")", name, health, 30)
+			waited, ok := x.waitHTTP(m.label+" ("+d.display+")", name, health, 30)
 			if !ok {
 				x.dumpLogs(name, m.role)
 				return 1
 			}
-			x.say(sayOK, "%s — %s %s", m.role, m.ready, x.dim("("+took(waited)+")"))
-			x.recordShared(ServiceState{Container: name, ID: id, Image: m.image, Endpoint: health, Memory: m.memory, Ports: portNumbers(needs)})
+			x.say(sayOK, "%s — %s %s", m.label, m.ready, x.dim("("+took(waited)+")"))
+			x.recordShared(ServiceState{Container: name, ID: id, Image: m.image, Endpoint: health, Memory: m.memory, Ports: portNumbers(m.needs)})
 			served()
 			return 0
 		})
@@ -522,21 +539,19 @@ func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 
 func flowTraces(x executor, fc flowCtx, addr string) int {
 	x.banner(roleBanner(fc, "Traces (Jaeger)"))
-	return flowShared(x, fc, sharedRun{
-		role: "traces", driver: "jaeger", image: descriptorFor("traces", "jaeger").image,
-		ready: "Jaeger UI on " + healthEndpoint("traces", "jaeger", fc.plan, x.exposure(addr)),
-		args:  func(e exposure, _ string) []string { return tracesArgs(e) },
-	}, addr)
+	run := telemetryRun(fc, "traces", "jaeger", x.exposure(addr))
+	run.ready = "Jaeger UI on " + run.health
+	run.args = func(e exposure, _ string) []string { return tracesArgs(e) }
+	return flowShared(x, fc, run, addr)
 }
 
 func flowMetrics(x executor, fc flowCtx, addr string) int {
 	x.banner(roleBanner(fc, "Metrics (Prometheus)"))
-	return flowShared(x, fc, sharedRun{
-		role: "metrics", driver: "prometheus", image: descriptorFor("metrics", "prometheus").image,
-		ready: "Prometheus on http://localhost:9090",
-		file:  "prometheus.yml", config: prometheusConfig(addr),
-		args: prometheusArgs,
-	}, addr)
+	run := telemetryRun(fc, "metrics", "prometheus", x.exposure(addr))
+	run.ready = "Prometheus on http://localhost:9090"
+	run.file, run.config = "prometheus.yml", prometheusConfig(addr)
+	run.args = prometheusArgs
+	return flowShared(x, fc, run, addr)
 }
 
 // flowCollector: its traces go to Jaeger when Jaeger answers by now — the
@@ -545,89 +560,121 @@ func flowMetrics(x executor, fc flowCtx, addr string) int {
 func flowCollector(x executor, fc flowCtx, addr string) int {
 	x.banner(roleBanner(fc, "Telemetry (OTel Collector)"))
 	traces := x.tracesUp(healthEndpoint("traces", "jaeger", fc.plan, x.exposure(addr)))
-	return flowShared(x, fc, sharedRun{
-		role: "collector", driver: "otel", image: descriptorFor("collector", "otel").image,
-		ready: fmt.Sprintf("OTLP on %s:4318, metrics on %s", addr, healthEndpoint("collector", "otel", fc.plan, x.exposure(addr))),
-		file:  "collector.yaml", config: collectorConfig(addr, traces),
-		args: collectorArgs,
-	}, addr)
+	run := telemetryRun(fc, "collector", "otel", x.exposure(addr))
+	run.ready = fmt.Sprintf("OTLP on %s:4318, metrics on %s", addr, run.health)
+	run.file, run.config = "collector.yaml", collectorConfig(addr, traces)
+	run.args = collectorArgs
+	return flowShared(x, fc, run, addr)
 }
 
-// flowWorker: the one shared worker, which serves every knowledge base on
-// its list (workerkbs.go). This start's knowledge base goes on the list when
-// one of its jobs has an engine, as this start places it, and off when none
-// does; the local ones whose gateway port this start takes are off it already
-// (planWorkerServing). An added one offered the engines of a knowledge base
-// not on the list goes unserved, and is said. With nothing to serve, the
-// worker is stopped. Else it runs as the list and the shared worker
-// document say, kept or restarted as every shared container is
-// (flowShared): so it restarts only when what it serves, or how the
-// machine's document runs it, changes.
-func flowWorker(x executor, fc flowCtx, addr string, otel []string) int {
-	x.banner(roleBanner(fc, "Worker"))
-	list := fc.plan.Serving.others
-	thisKB := fc.plan.runs("worker")
-	if thisKB {
-		served, err := fc.kb.served()
-		var entry api.WorkerKnowledgeBaseConfig
-		if err == nil {
-			entry, err = workerEntry(placementOf(fc, x.exposure(addr)), served.Domain)
-		}
+// flowWorkers: what this start does with the machine's workers (workersPlan).
+// This knowledge base goes on the list of each worker that is on here, as this
+// start places it, and off every other's; a local one whose gateway's port this
+// start takes goes off them all. A worker that then serves nothing is stopped,
+// and each other this start is of runs as its list and the documents say, kept
+// or restarted as every shared container is (flowShared): so it restarts only
+// when what it serves, or how it runs, changes.
+func flowWorkers(x executor, fc flowCtx, addr string, otel []string) int {
+	w := fc.plan.Workers
+	title := "Workers"
+	if w.asked.name != "" {
+		title = "Worker " + w.asked.name
+	}
+	x.banner(roleBanner(fc, title))
+	entries := map[string]servedKB{}
+	p := placementOf(fc, x.exposure(addr))
+	for _, d := range w.on {
+		entry, err := workerEntry(p, w.domain, d)
 		if err != nil {
-			x.say(sayFail, "Writing the worker's entry for this knowledge base: %v", err)
+			x.say(sayFail, "Writing what the worker %s serves: %v", d.name, err)
 			return 1
 		}
-		list.put(entry)
-	} else {
-		at := jobEnginesAt(fc.plan.Inference)
-		x.say(sayLog, "worker — no job has an engine, so it does not serve this knowledge base %s", x.dim("(give one an engine in "+at+")"))
-		x.note("worker: no job has an engine — this knowledge base is not on its list (give one an engine in %s)", at)
-		x.record("worker", "", "", providedNone, "", "")
+		entries[d.name] = entry
 	}
-	for _, domain := range fc.plan.Serving.displaced {
-		x.say(sayWarn, "worker — %s leaves its list: this start's gateway takes the port its gateway was on", domain)
-		x.note("worker: %s leaves its list — this start's gateway takes the port its gateway was on", domain)
-	}
-	entries, unserved := list.served()
-	for _, kb := range unserved {
-		x.say(sayWarn, "worker — %s goes unserved: it is offered the engines of %s, which is not on its list %s", kb.Domain, kb.EnginesOf, x.dim("(a start of "+kb.EnginesOf+" serves it again)"))
-		x.note("worker: %s goes unserved — it is offered the engines of %s, which is not on its list", kb.Domain, kb.EnginesOf)
-	}
-	if !x.keepWorkerList(list) {
-		return 1
-	}
-	name := sharedContainer("worker")
-	if len(entries) == 0 {
-		x.note("worker: serves no knowledge base — stop/rm %s wherever its record says it runs", name)
-		if x.stopShared(name, x.sharedRecord(name)) {
-			x.say(sayOK, "worker — serves no knowledge base; stopped")
+	if len(w.on) == 0 {
+		why, at := "every worker is off at this knowledge base", "xynolog worker kb add --worker "+localWorker
+		if len(jobEngines(fc.stack.Inference.Spec.Engines.Jobs)) == 0 {
+			why, at = "no job has an engine", "give one an engine in "+jobEnginesAt(fc.plan.Inference)
 		}
-		x.forgetShared(name)
-		return 0
+		x.say(sayLog, "workers — %s, so none serves it %s", why, x.dim("("+at+")"))
+		x.note("workers: %s, so none serves it (%s)", why, at)
 	}
-	doc, err := workerDocument(entries, fc.plan.Worker)
-	if err != nil {
-		x.say(sayFail, "Writing the worker's configuration document: %v", err)
-		return 1
+	if w.idle != "" {
+		x.say(sayLog, "workers — %s does nothing here: the stack starts on its set, whose jobs are %s's", w.idle, localWorker)
+		x.note("workers: %s does nothing here: the stack starts on its set, whose jobs are %s's", w.idle, localWorker)
 	}
-	image := fc.plan.Images["worker"]
-	key, ok := x.workerKey()
+	for _, domain := range w.displaced {
+		x.say(sayWarn, "workers — %s leaves their lists: this start's gateway takes the port its gateway was on", domain)
+		x.note("workers: %s leaves their lists — this start's gateway takes the port its gateway was on", domain)
+	}
+	state, ok := x.keepWorkers(func(s *workerState) { w.change(s, entries) })
 	if !ok {
 		return 1
 	}
-	memory := fc.plan.Memory["worker"]
-	var domains []string
-	for _, entry := range entries {
-		domains = append(domains, entry.Domain)
+	for _, container := range x.recordedWorkers() {
+		name := workerIn(container)
+		if _, serves := state.Workers[name]; serves || !w.concerns(name) {
+			continue
+		}
+		x.note("worker %s: serves no knowledge base — stop/rm %s wherever its record says it runs", name, container)
+		if x.stopShared(container, x.sharedRecord(container)) {
+			x.say(sayOK, "%s — serves no knowledge base; stopped", container)
+		}
+		x.forgetShared(container)
 	}
+	for _, name := range w.runs {
+		if code := flowWorker(x, fc, name, state, addr, otel); code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+// flowWorker: the worker name, serving what state has on its list.
+func flowWorker(x executor, fc flowCtx, name string, state workerState, addr string, otel []string) int {
+	w := fc.plan.Workers
+	serving, serves := state.Workers[name]
+	if !serves {
+		return 0 // another start took its last knowledge base off since this one was planned
+	}
+	vars := w.secretsOf(name)
+	for _, k := range w.keysNamed(name, serving) {
+		if !contains(vars, k.name) {
+			x.say(sayFail, "The worker %s was given another knowledge base while this start ran, and it needs %s. Start again.", name, k.name)
+			return 1
+		}
+	}
+	var provided []api.WorkerEngineConfig
+	if d, defined := w.byMachine(name); defined {
+		var err error
+		if provided, err = workerEngines(placementOf(fc, x.exposure(addr)), d); err != nil {
+			x.say(sayFail, "Writing the document of the worker %s: %v", name, err)
+			return 1
+		}
+	}
+	doc, err := workerDocument(serving, provided, fc.plan.Worker)
+	if err != nil {
+		x.say(sayFail, "Writing the document of the worker %s: %v", name, err)
+		return 1
+	}
+	key, ok := x.workerKey(name)
+	if !ok {
+		return 1
+	}
+	var domains []string
+	for _, kb := range slices.Concat(serving.Local, serving.Elsewhere) {
+		domains = append(domains, kb.Domain)
+	}
+	image, memory := fc.plan.Images["worker"], fc.plan.Memory["worker"]
 	return flowShared(x, fc, sharedRun{
-		role: "worker", driver: driverXynolog, image: image, memory: memory, pull: true,
+		role: "worker", driver: driverXynolog, container: workerContainer(name), label: "worker " + name, alone: "--worker " + name,
+		health: workerEndpoint(x.exposure(addr), serving.Port), needs: []portNeed{workerPortNeed(name, serving.Port)},
+		image: image, memory: memory, pull: true,
 		ready: "serves " + strings.Join(domains, ", "),
-		file:  workerDocumentFile, config: string(doc),
+		file:  workerDocumentFile(name), config: string(doc),
 		args: func(e exposure, path string) []string {
-			return workerArgs(path, e, key.private, image, memory, fc.envFor("worker"), otel)
+			return workerArgs(name, path, e, serving.Port, key.private, image, memory, fc.envOf(vars), otel)
 		},
-		notThisKB: !thisKB,
 	}, addr)
 }
 
@@ -732,7 +779,7 @@ func flowDepRole(x executor, role string, fc flowCtx, addr string) int {
 		// alone says nothing about whether the six service accounts grant a
 		// usable token, or whether anybody can sign in.
 		if role == "identity" {
-			accounts, ok := realmAccountsOf(x, fc.kb)
+			accounts, ok := realmAccountsOf(x, fc.kb, fc.plan.Workers)
 			if !ok {
 				return 1
 			}
@@ -1149,16 +1196,11 @@ func flowServices(x executor, fc flowCtx) int {
 	}
 	var images []string
 	for _, m := range fc.opts.starts {
-		// A worker the plan does not run has no image to pull and no job to do.
-		if m.role == "worker" && !fc.plan.runs("worker") {
-			x.say(sayFail, "%v", errNoJobEngine(fc.stack.Files.Inference))
-			return 1
-		}
-		if isConfigConsumer(m.role) || m.role == "worker" {
+		if isConfigConsumer(m.role) || m.role == "worker" && len(fc.plan.Workers.runs) > 0 {
 			images = append(images, m.role)
 		}
 	}
-	// An image of Xynolog's, a stack service's or the worker's, is verified
+	// An image of Xynolog's, a stack service's or the workers', is verified
 	// before its container is touched, so a refusal leaves the running one as
 	// it was.
 	if len(images) > 0 && !verifyStackImages(x, fc, images) {
@@ -1311,7 +1353,12 @@ func flowService(x executor, fc flowCtx, m groupMember) int {
 			return code
 		}
 	case "worker":
-		if code := flowWorker(x, fc, addr, x.otelDetect(addr)); code != 0 {
+		// A worker works where its account lets it in, so the realm's accounts
+		// come first: made, unlocked or locked as the workers are now.
+		if code := flowAccounts(x, fc, addr); code != 0 {
+			return code
+		}
+		if code := flowWorkers(x, fc, addr, x.otelDetect(addr)); code != 0 {
 			return code
 		}
 	case "smelter", "weaver":
@@ -1335,8 +1382,8 @@ func flowService(x executor, fc flowCtx, m groupMember) int {
 // nothingToLaunch: whether `start --service svc` is a no-op — a dependency the
 // documents hand to somebody else, or do not reference. ONE decider for the
 // flow's gate and the summary that follows it. Never one of Xynolog's own
-// services: a worker asked for when no job has an engine is refused before
-// anything runs (flowServices), not passed over.
+// services: a start of workers that would run none is refused before anything
+// runs (workersPlan.errNoWorker), not passed over.
 func nothingToLaunch(plan *launchPlan, svc string) (rolePlan, bool) {
 	if plan == nil {
 		return rolePlan{}, false
@@ -1350,7 +1397,7 @@ func nothingToLaunch(plan *launchPlan, svc string) (rolePlan, bool) {
 
 // servicePortNeeds: one service's must-be-free ports. Claims follow the
 // plan for config-owned ports (dependency roles, gateway), and the Browser's
-// document for its port; the static role table covers only the launcher-fiat
+// document for its port, and each worker its own; the static role table covers only the launcher-fiat
 // ports (sidecars, traces), where the plan publishes them. A port a person and
 // the containers both dial claims its containers' side too (e).
 func servicePortNeeds(svc string, plan *launchPlan, browser browserDocument, e exposure) []portNeed {
@@ -1362,6 +1409,8 @@ func servicePortNeeds(svc string, plan *launchPlan, browser browserDocument, e e
 	case svc == "gateway" && plan != nil:
 		gateway := portNeed{plan.GatewayPort, "Gateway"}
 		ports = append([]portNeed{gateway}, e.containersSideNeed("gateway", gateway, plan.GatewayPort)...)
+	case svc == "worker" && plan != nil:
+		ports = plan.Workers.needs
 	case plan != nil:
 		if needs := rolePortNeeds(plan, svc, e); needs != nil {
 			ports = needs

@@ -62,6 +62,14 @@ With --yes and neither source, init refuses rather than guessing.
 // first KB, so the pull a first start does is minutes rather than an evening.
 const defaultOllamaModel = "gemma3:270m"
 
+// Where the launcher asks which models there are, unless it is told another
+// place: Anthropic's API, the Ollama on this machine, and Ollama's registry.
+const (
+	anthropicAPI        = "https://api.anthropic.com"
+	localOllama         = "http://localhost:11434"
+	ollamaModelRegistry = "https://registry.ollama.ai"
+)
+
 // defaultEmbeddingModel: the Ollama model `xynolog init` embeds with when the
 // caller names none.
 const defaultEmbeddingModel = "nomic-embed-text"
@@ -73,9 +81,9 @@ func Init(args []string) int {
 	var inference, model, modelLight, embedding, configName string
 	var fromTemplate, templateRef string
 	var devcontainer bool
-	anthropicEndpoint := "https://api.anthropic.com"
-	ollamaBase := "http://localhost:11434"
-	ollamaRegistry := "https://registry.ollama.ai"
+	anthropicEndpoint := anthropicAPI
+	ollamaBase := localOllama
+	ollamaRegistry := ollamaModelRegistry
 	var noGit, yes, force, dryRun bool
 	for i := 0; i < len(args); i++ {
 		need := func() (string, bool) {

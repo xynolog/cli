@@ -149,7 +149,7 @@ type StackSet struct {
 	Launcher  string                 `json:"launcherVersion"`
 	Stacks    map[string]*StackState `json:"stacks"`
 	// Shared: the containers the launcher runs for every knowledge base here rather than
-	// for one stack, by container name: the worker, the issuer (Keycloak and
+	// for one stack, by container name: each worker, the issuer (Keycloak and
 	// its PostgreSQL), the Browser, the shared Ollama, and the telemetry (the
 	// collector, Jaeger and Prometheus). Each serves every KB here, a start
 	// keeps a current one, and only the last stack's stop or a stop of its

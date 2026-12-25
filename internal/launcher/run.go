@@ -153,7 +153,7 @@ func runTarget(u *UI, root string) (kbRoot, bool) {
 }
 
 // runImage: the image the target's stack documents name for service, and the
-// memory ceiling they state: the worker's from the machine's worker document.
+// memory ceiling they state: a worker's from the machine's worker document.
 // ok=false: refused, and said.
 func runImage(u *UI, kb kbRoot, service string) (image, memory string, ok bool) {
 	if service == "worker" {

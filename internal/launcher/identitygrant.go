@@ -1,15 +1,15 @@
 package launcher
 
-// identitygrant.go — `xynolog identity grant` and `revoke`: admitting a worker
-// someone else runs to a realm the launcher runs, by the public half of its
-// key, and taking it back.
+// identitygrant.go — `xynolog identity workers`, `grant` and `revoke`: the
+// workers other people run that a realm the launcher runs lets in, letting one
+// in by the public half of its key, and taking it back.
 //
 // Admitting a participant is one act, whoever it is: `xynolog useradd` admits
 // a person by an account; a grant gives a principal named by its key the
-// worker's role. The client is named at admission, by the operator's label,
-// and the key is registered on it. A new key for the same label replaces the
-// old on the same client, so the principal — the client's own account, whose
-// subject the gateway names it by — stays the same.
+// worker's role. The client is called what the operator calls the worker, and
+// the key is registered on it. A new key for the same name replaces the old on
+// the same client, so the principal — the client's own account, whose subject
+// the gateway names it by — stays the same.
 //
 // What a grant registers is public. Nothing secret passes between the
 // operator and the worker's owner either way.
@@ -23,37 +23,40 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
-	"regexp"
-	"sort"
 	"strings"
 )
 
-// localWorkerLabel: the label of the shared worker, whose client the
-// realm's creation and `xynolog identity sync` keep at the worker key.
-const localWorkerLabel = "local"
-
-// workerClientPrefix: what every worker's client id begins with; the label
+// workerClientPrefix: what every worker's client id begins with; its name
 // follows.
 const workerClientPrefix = "xynolog-worker-"
 
-// workerClientID: the realm client of the worker admitted under label.
-func workerClientID(label string) string { return workerClientPrefix + label }
+// workerClientID: the realm client of the worker name.
+func workerClientID(name string) string { return workerClientPrefix + name }
 
-// grantLabel: what a label may be — one to forty lowercase letters, digits and
-// inner hyphens, so the client id it makes is plain wherever it is shown.
-var grantLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
+// realmWorker: a worker's account at a realm: its name there, the subject its
+// tokens carry, and whether the realm lets it sign in.
+type realmWorker struct {
+	name, subject string
+	enabled       bool
+}
 
-// checkGrantLabel: whether label may name a granted worker. Not this machine's
-// own: its key is the one sync keeps, and a grant under its label would be
-// undone by the next sync.
-func checkGrantLabel(label string) error {
-	if label == localWorkerLabel {
-		return fmt.Errorf("%q is the shared worker, whose key `xynolog identity sync` keeps; grant another worker under a label of its own", label)
+// machineAccounts: what this machine knows its own workers' accounts by at the
+// knowledge base at domain: for each of names, the key kept here, and the one
+// its account there was last given.
+func machineAccounts(u *UI, domain string, names []string) (realmAccounts, bool) {
+	state, ok := keptWorkers(u)
+	if !ok {
+		return realmAccounts{}, false
 	}
-	if !grantLabel.MatchString(label) {
-		return fmt.Errorf("%q is not a label: one to forty lowercase letters, digits and inner hyphens", label)
+	accounts := realmAccounts{domain: domain, registered: state.KnowledgeBases[domain].Keys}
+	for _, name := range names {
+		key, ok := keptWorkerKey(u, name)
+		if !ok {
+			return realmAccounts{}, false
+		}
+		accounts.workers = append(accounts.workers, workerAccount{name: name, key: key})
 	}
-	return nil
+	return accounts, true
 }
 
 // readGrantedKey: the key a grant registers, from what `xynolog worker key`
@@ -126,60 +129,89 @@ func readGrantedKey(b []byte) (registeredKey, error) {
 	return k, nil
 }
 
-// grantWorker gives the worker whose key is k the worker's role at realm,
-// under label: the client workerClient renders, created when absent, else
-// brought to k and to the claims the realm document states. A second grant of
-// the same key changes nothing.
-func grantWorker(adminBase, realm, adminUser, adminPass, audience, label string, k registeredKey) (syncReport, error) {
-	base := strings.TrimSuffix(adminBase, "/")
-	token, err := adminToken(base, adminUser, adminPass)
-	if err != nil {
-		return syncReport{}, err
-	}
+// grantWorker gives the worker whose key is k the worker's role at realm, under
+// name: the client workerClient renders, created when absent, else brought to
+// k, unlocked, and brought to the claims the realm document states. A second
+// grant of the same key changes nothing.
+func grantWorker(base, realm, token, audience, name string, k registeredKey) (syncReport, error) {
 	have, err := existingClients(base, realm, token)
 	if err != nil {
 		return syncReport{}, err
 	}
 	var rep syncReport
-	err = reconcileAccount(base, realm, token, have, workerClient(label, k, audience), workerClaims(label), &k, &rep)
+	err = reconcileAccount(base, realm, token, have, workerClient(name, k, audience), workerClaims(name), &k, &rep)
 	return rep, err
 }
 
-// grantedLabels: the label of every worker a grant let into the realm that
-// holds have, sorted. Not the shared worker's.
-func grantedLabels(have map[string]existingClient) []string {
-	var labels []string
-	for id := range have {
-		if label, worker := strings.CutPrefix(id, workerClientPrefix); worker && label != localWorkerLabel {
-			labels = append(labels, label)
-		}
-	}
-	sort.Strings(labels)
-	return labels
-}
-
-// revokeWorker deletes the client granted under label, and no other. Keycloak
-// deletes the client's own account with it, so the worker's next sign-in is
-// refused. Without such a grant it deletes nothing, and answers the labels
-// granted.
-func revokeWorker(adminBase, realm, adminUser, adminPass, label string) (revoked bool, granted []string, err error) {
-	base := strings.TrimSuffix(adminBase, "/")
-	token, err := adminToken(base, adminUser, adminPass)
-	if err != nil {
-		return false, nil, err
-	}
+// otherWorkers: the account of every worker the realm lets in, or has locked,
+// that is none of this machine's (realmAccounts.ours), by name.
+func otherWorkers(u *UI, base, realm, token, domain string) ([]realmWorker, error) {
 	have, err := existingClients(base, realm, token)
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
-	c, ok := have[workerClientID(label)]
+	names := workersHeld(have)
+	mine, ok := machineAccounts(u, domain, names)
 	if !ok {
-		return false, grantedLabels(have), nil
+		return nil, fmt.Errorf("which workers are this machine's own cannot be read")
+	}
+	var others []realmWorker
+	for _, name := range names {
+		c := have[workerClientID(name)]
+		if mine.ours(name, c.thumbprint()) {
+			continue
+		}
+		subject, err := accountSubject(base, realm, token, c)
+		if err != nil {
+			return nil, fmt.Errorf("reading the account of %s: %w", workerClientID(name), err)
+		}
+		others = append(others, realmWorker{name: name, subject: subject, enabled: c.enabled()})
+	}
+	return others, nil
+}
+
+// accountSubject: the subject the tokens of c's own account carry.
+func accountSubject(base, realm, token string, c existingClient) (string, error) {
+	req, err := adminRequest(http.MethodGet, base+"/admin/realms/"+realm+"/clients/"+c.uuid+"/service-account-user", token, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := adminHTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var account struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&account); err != nil {
+		return "", err
+	}
+	if account.ID == "" {
+		return "", fmt.Errorf("it states no id")
+	}
+	return account.ID, nil
+}
+
+// revokeWorker deletes the client of the worker name, and no other, when it is
+// there. Keycloak deletes the client's own account with it, so the worker's
+// next sign-in is refused.
+func revokeWorker(base, realm, token, name string) (revoked bool, err error) {
+	have, err := existingClients(base, realm, token)
+	if err != nil {
+		return false, err
+	}
+	c, held := have[workerClientID(name)]
+	if !held {
+		return false, nil
 	}
 	if err := deleteClient(base, realm, token, c.uuid); err != nil {
-		return false, nil, fmt.Errorf("deleting %s: %w", workerClientID(label), err)
+		return false, fmt.Errorf("deleting %s: %w", workerClientID(name), err)
 	}
-	return true, nil, nil
+	return true, nil
 }
 
 func deleteClient(base, realm, token, uuid string) error {

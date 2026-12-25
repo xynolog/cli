@@ -115,26 +115,15 @@ func generateStack(p genParams, name string) (map[string][]byte, error) {
 
 	var inference api.Inference
 	inference.ApiVersion, inference.Kind, inference.Metadata = api.StackApiVersionXynologOrgV1alpha1, api.InferenceKindInference, api.Metadata{Name: name}
-	provider := api.InferenceProvider(p.Inference)
-	switch provider {
-	case api.InferenceProviderAnthropic:
-		baseURL := p.AnthropicEndpoint
-		inference.Spec.Providers = map[api.InferenceProvider]api.Provider{
-			provider: {BaseURL: &baseURL, ApiKey: &api.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}},
-		}
-	case api.InferenceProviderOllama:
-		inference.Spec.Providers = map[api.InferenceProvider]api.Provider{provider: {}}
-	default:
-		return nil, fmt.Errorf("the provider %q: init writes an Inference document for anthropic or ollama", p.Inference)
+	providers, err := oneProvider(p.Inference, p.AnthropicEndpoint)
+	if err != nil {
+		return nil, err
 	}
-	engine := func() *api.Engine {
-		return &api.Engine{Provider: provider, Model: p.Model}
-	}
-	inference.Spec.Engines.Actors.Gatherer, inference.Spec.Engines.Actors.Matcher = engine(), engine()
-	jobs := reflect.ValueOf(&inference.Spec.Engines.Jobs).Elem()
-	for _, job := range engineJobs() {
-		job.slot(jobs).Set(reflect.ValueOf(engine()))
-	}
+	inference.Spec.Providers = providers
+	engine := api.Engine{Provider: api.InferenceProvider(p.Inference), Model: p.Model}
+	gatherer, matcher := engine, engine
+	inference.Spec.Engines.Actors.Gatherer, inference.Spec.Engines.Actors.Matcher = &gatherer, &matcher
+	everyJob(&inference.Spec.Engines.Jobs, engine)
 
 	files := map[string]any{
 		stack.KnowledgeBaseFile:                         kb,
@@ -158,6 +147,27 @@ func generateStack(p genParams, name string) (map[string][]byte, error) {
 			p.Inference, p.ModelLight))...)
 	}
 	return out, nil
+}
+
+// oneProvider: the providers of a document whose every engine is of provider:
+// anthropic, reached at endpoint, or the machine's Ollama.
+func oneProvider(provider, endpoint string) (map[api.InferenceProvider]api.Provider, error) {
+	switch p := api.InferenceProvider(provider); p {
+	case api.InferenceProviderAnthropic:
+		return map[api.InferenceProvider]api.Provider{p: {BaseURL: &endpoint, ApiKey: &api.SecretRef{FromEnv: "ANTHROPIC_API_KEY"}}}, nil
+	case api.InferenceProviderOllama:
+		return map[api.InferenceProvider]api.Provider{p: {}}, nil
+	}
+	return nil, fmt.Errorf("the provider %q: the launcher writes documents for anthropic or ollama", provider)
+}
+
+// everyJob gives engine every job in jobs.
+func everyJob[J api.ArchivistEnginesJobs | api.JobEngines](jobs *J, engine api.Engine) {
+	slots := reflect.ValueOf(jobs).Elem()
+	for _, job := range engineJobs() {
+		given := engine
+		job.slot(slots).Set(reflect.ValueOf(&given))
+	}
 }
 
 // writeVettedStack writes documents into root's .xynolog/stack — but only
@@ -195,7 +205,7 @@ func writeVettedStack(u *UI, root string, files map[string][]byte) bool {
 			if st.KnowledgeIndex.Spec.Vectors.Shared != nil {
 				vectors = &vectorStoreDocument{spec: catalogVectorStore().Spec}
 			}
-			_, err = derivePlan(st, issuer, vectors, "vet", 0)
+			_, err = derivePlan(st, issuer, vectors, "vet", 0, localDefinition(st))
 		}
 		if err != nil {
 			u.Fail("The documents did not pass the launcher's own reading — refusing to write them: %v", err)

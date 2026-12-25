@@ -30,16 +30,16 @@ func TestTheWorkerKeyIsKeptForEveryKnowledgeBase(t *testing.T) {
 	harness.Home(t)
 	u := NewUI(true)
 
-	first, ok := loadOrCreateWorkerKey(u)
+	first, ok := loadOrCreateWorkerKey(u, localWorker)
 	if !ok {
 		t.Fatal("no worker key made")
 	}
-	second, ok := loadOrCreateWorkerKey(u)
+	second, ok := loadOrCreateWorkerKey(u, localWorker)
 	if !ok || second.thumbprint != first.thumbprint || second.private != first.private {
 		t.Fatalf("a second use made another key (%s → %s): every realm holds the first", first.thumbprint, second.thumbprint)
 	}
 
-	kept := filepath.Join(sharedStateDir(), custodyWorkerKey)
+	kept := filepath.Join(sharedStateDir(), custodyWorkerKey(localWorker))
 	if filepath.Dir(kept) != filepath.Join(dataDir(), "shared") {
 		t.Errorf("the worker key is kept at %s, not shared", kept)
 	}
@@ -80,11 +80,11 @@ func TestAKeptWorkerKeyThatIsNotRSAIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := NewUI(true)
-	if !sharedCustody().put(u, custodyWorkerKey, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))) {
+	if !sharedCustody().put(u, custodyWorkerKey(localWorker), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))) {
 		t.Fatal("keeping the EC key")
 	}
 	var ok bool
-	_, stderr := harness.CaptureOutput(t, func() { _, ok = loadOrCreateWorkerKey(u) })
+	_, stderr := harness.CaptureOutput(t, func() { _, ok = loadOrCreateWorkerKey(u, localWorker) })
 	if ok {
 		t.Fatal("an EC key was taken for the worker's RS256 assertions")
 	}
@@ -101,12 +101,12 @@ func TestTheRealmRegistersTheWorkerByItsKey(t *testing.T) {
 	var doc struct {
 		Clients []map[string]any `json:"clients"`
 	}
-	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", 3000, keycloakAccessTokenLifespan, realmAccounts{worker: k}), &doc); err != nil {
+	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", 3000, keycloakAccessTokenLifespan, realmAccounts{workers: []workerAccount{{name: localWorker, key: k, on: true}}}), &doc); err != nil {
 		t.Fatal(err)
 	}
 	var worker map[string]any
 	for _, c := range doc.Clients {
-		if c["clientId"] == serviceClientID("worker") {
+		if c["clientId"] == workerClientID(localWorker) {
 			worker = c
 		}
 		if c["clientId"] == "xynolog-worker" {
@@ -114,7 +114,7 @@ func TestTheRealmRegistersTheWorkerByItsKey(t *testing.T) {
 		}
 	}
 	if worker == nil {
-		t.Fatalf("the realm has no %s client", serviceClientID("worker"))
+		t.Fatalf("the realm has no %s client", workerClientID(localWorker))
 	}
 	if _, ok := worker["secret"]; ok {
 		t.Error("the worker's client carries a secret")
@@ -175,7 +175,7 @@ func TestTheWorkerKeySetNamesTheKeyByItsThumbprint(t *testing.T) {
 // launcher's own environment.
 func TestTheWorkerIsHandedItsKeyOffTheCommandLine(t *testing.T) {
 	k := testWorkerKey()
-	argv, env := offCommandLine(workerArgs("/state/shared/worker.json", exposure{rt: "container", addr: "1.2.3.4"}, k.private, "v", xynologDescriptor("worker").mem, nil, nil))
+	argv, env := offCommandLine(workerArgs(localWorker, "/state/shared/worker-local.json", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("worker").ports[0].port, k.private, "v", xynologDescriptor("worker").mem, nil, nil))
 	if line := strings.Join(argv, " "); strings.Contains(line, "PRIVATE KEY") || !strings.Contains(line, "--env XYNOLOG_OIDC_CLIENT_KEY ") {
 		t.Errorf("the key's value rides the command line, or its name is missing:\n%s", line)
 	}
@@ -188,12 +188,12 @@ func TestTheWorkerIsHandedItsKeyOffTheCommandLine(t *testing.T) {
 // a key set, or with --pem as a PEM with its key id beside it, and never the
 // private half.
 func TestTheWorkerVerbPrintsThePublicKey(t *testing.T) {
-	harness.Home(t)
-	if !sharedCustody().put(NewUI(true), custodyWorkerKey, testWorkerKey().private) {
+	knownKB(t, "anthropic", true)
+	if !sharedCustody().put(NewUI(true), custodyWorkerKey(localWorker), testWorkerKey().private) {
 		t.Fatal("keeping the test worker key")
 	}
 	var code int
-	stdout, stderr := harness.CaptureOutput(t, func() { code = Worker([]string{"key"}) })
+	stdout, stderr := harness.CaptureOutput(t, func() { code = Worker([]string{"key", "--worker", "local"}) })
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, stderr)
 	}
@@ -201,7 +201,7 @@ func TestTheWorkerVerbPrintsThePublicKey(t *testing.T) {
 		t.Errorf("printed another key set than the worker's:\n%s", stdout)
 	}
 
-	stdout, stderr = harness.CaptureOutput(t, func() { code = Worker([]string{"key", "--pem"}) })
+	stdout, stderr = harness.CaptureOutput(t, func() { code = Worker([]string{"key", "--worker", "local", "--pem"}) })
 	if code != 0 {
 		t.Fatalf("--pem: exit %d\n%s", code, stderr)
 	}
@@ -223,7 +223,8 @@ func TestTheWorkerVerbPrintsThePublicKey(t *testing.T) {
 }
 
 func TestTheWorkerVerbRejectsWhatItDoesNotKnow(t *testing.T) {
-	for _, args := range [][]string{nil, {"rotate"}, {"key", "--jwks"}} {
+	knownKB(t, "anthropic", true)
+	for _, args := range [][]string{nil, {"rotate"}, {"key"}, {"key", "--jwks"}, {"key", "--worker", "nobody"}} {
 		var code int
 		harness.CaptureOutput(t, func() { code = Worker(args) })
 		if code != 1 {

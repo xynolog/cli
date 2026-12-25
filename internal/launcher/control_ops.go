@@ -8,6 +8,7 @@ package launcher
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
@@ -21,28 +22,36 @@ type controlHandler func(req *controlRequest, u *UI) (any, *controlFailure)
 // controlHandlers: the handler of each method of control.Methods
 // (TestEveryControlMethodHasAHandler).
 var controlHandlers = map[string]controlHandler{
-	"launcher.about":      controlAbout,
-	"runtimes.status":     controlRuntimesStatus,
-	"runtime.start":       controlRuntimeStart,
-	"roots.list":          controlRootsList,
-	"roots.init":          controlRootsInit,
-	"roots.forget":        controlRootsForget,
-	"status.snapshot":     controlStatusSnapshot,
-	"stack.start":         controlStackStart,
-	"stack.stop":          controlStackStop,
-	"auth.login":          controlAuthLogin,
-	"auth.logout":         controlAuthLogout,
-	"identity.useradd":    controlIdentityUseradd,
-	"identity.users.list": controlIdentityUsersList,
-	"logs.follow":         controlLogsFollow,
-	"settings.list":       controlSettingsList,
-	"settings.get":        controlSettingsGet,
-	"settings.set":        controlSettingsSet,
-	"settings.unset":      controlSettingsUnset,
-	"settings.path":       controlSettingsPath,
-	"service.host":        controlServiceHost,
-	"service.run":         controlServiceRun,
-	"service.signal":      controlServiceSignal,
+	"launcher.about":          controlAbout,
+	"runtimes.status":         controlRuntimesStatus,
+	"runtime.start":           controlRuntimeStart,
+	"roots.list":              controlRootsList,
+	"roots.init":              controlRootsInit,
+	"roots.forget":            controlRootsForget,
+	"status.snapshot":         controlStatusSnapshot,
+	"stack.start":             controlStackStart,
+	"stack.stop":              controlStackStop,
+	"auth.login":              controlAuthLogin,
+	"auth.logout":             controlAuthLogout,
+	"identity.useradd":        controlIdentityUseradd,
+	"identity.users.list":     controlIdentityUsersList,
+	"identity.workers.list":   controlIdentityWorkersList,
+	"identity.workers.grant":  controlIdentityWorkersGrant,
+	"identity.workers.revoke": controlIdentityWorkersRevoke,
+	"workers.list":            controlWorkersList,
+	"workers.add":             controlWorkersAdd,
+	"workers.remove":          controlWorkersRemove,
+	"workers.give":            controlWorkersGive,
+	"workers.withdraw":        controlWorkersWithdraw,
+	"logs.follow":             controlLogsFollow,
+	"settings.list":           controlSettingsList,
+	"settings.get":            controlSettingsGet,
+	"settings.set":            controlSettingsSet,
+	"settings.unset":          controlSettingsUnset,
+	"settings.path":           controlSettingsPath,
+	"service.host":            controlServiceHost,
+	"service.run":             controlServiceRun,
+	"service.signal":          controlServiceSignal,
 }
 
 // operate runs req's operation. A panic in it is the launcher's failure, and
@@ -229,13 +238,17 @@ func controlStatusSnapshot(req *controlRequest, u *UI) (any, *controlFailure) {
 	if ss.refuseUnreadable(u) {
 		return nil, failed(u, api.ControlErrorCodeUnreadableState)
 	}
+	state, ok := keptWorkers(u)
+	if !ok {
+		return nil, failed(u, api.ControlErrorCodeUnreadableState)
+	}
 	answers := askRuntimesOnce()
 	if p.Target != nil && p.Target.Kind == "codespace" {
 		st, ok := repoCodespaceStack(u, ss, *p.Target.Repo)
 		if !ok {
 			return nil, failed(u, api.ControlErrorCodeFailed)
 		}
-		return statusSnapshot(ss, answers, nil, kbRoot{}, []*StackState{st}), nil
+		return statusSnapshot(ss, state, answers, nil, kbRoot{}, []*StackState{st}), nil
 	}
 	root := ""
 	if p.Target != nil {
@@ -253,7 +266,7 @@ func controlStatusSnapshot(req *controlRequest, u *UI) (any, *controlFailure) {
 	if chosen.every && p.Target == nil {
 		codespaces = codespaceStacks(ss)
 	}
-	return statusSnapshot(ss, answers, views, chosen.cwd, codespaces), nil
+	return statusSnapshot(ss, state, answers, views, chosen.cwd, codespaces), nil
 }
 
 // refuseCodespaceRuntime refuses a runtime named for a codespace target: a
@@ -332,6 +345,7 @@ func startArgs(p api.StackStartParams) []string {
 		valueFlag{"--runtime", textOf(p.Runtime)},
 		valueFlag{"--config", p.Config},
 		valueFlag{"--service", p.Service},
+		valueFlag{"--worker", textOf(p.Worker)},
 		valueFlag{"--group", textOf(p.Group)},
 		valueFlag{"--codespace", p.CodespaceName},
 		valueFlag{"--machine", p.Machine},
@@ -355,6 +369,7 @@ func stopArgs(p api.StackStopParams) []string {
 	args = append(args, valueArgs(
 		valueFlag{"--runtime", textOf(p.Runtime)},
 		valueFlag{"--service", p.Service},
+		valueFlag{"--worker", textOf(p.Worker)},
 		valueFlag{"--group", textOf(p.Group)},
 	)...)
 	if asked(p.Delete) {
@@ -387,40 +402,49 @@ func controlStackStart(req *controlRequest, u *UI) (any, *controlFailure) {
 	if opts.dryRun {
 		return api.StackStartResult{DryRun: true}, nil
 	}
-	return startedStatus(u, opts, p.Target), nil
+	started, ok := startedStatus(u, opts, p.Target)
+	if !ok {
+		return nil, failed(u, api.ControlErrorCodeUnreadableState)
+	}
+	return started, nil
 }
 
 // startedStatus: what status reads after a start of opts: the knowledge base
-// it started, when it started one, and the shared services.
-func startedStatus(u *UI, opts startOptions, target *api.Target) api.StackStartResult {
+// it started, when it started one, and the shared services. ok=false: what is
+// kept of the workers cannot be read, which was said.
+func startedStatus(u *UI, opts startOptions, target *api.Target) (api.StackStartResult, bool) {
+	state, ok := keptWorkers(u)
+	if !ok {
+		return api.StackStartResult{}, false
+	}
 	ss, answers := LoadStackSet(), askRuntimesOnce()
 	if opts.platform == platformCodespace {
-		out := api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, answers))}
+		out := api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, state, answers))}
 		if st := codespaceStack(ss, opts.repo); st != nil {
 			kb := codespaceStatus(st, true, publishedKBs(ss), LoadTokens())
 			out.KnowledgeBase = &kb
 		}
-		return out
+		return out, true
 	}
 	var started kbRoot
 	if opts.readsConfig() {
 		started = startedRoot(target)
 	}
 	if started.dir == "" {
-		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, answers))}
+		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, state, answers))}, true
 	}
 	v, code := newStackView(u, localStack(ss, started.key()), started.key(), opts.runtime, answers)
 	if code != 0 {
-		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, answers))}
+		return api.StackStartResult{Shared: listed(sharedStatuses(nil, ss, state, answers))}, true
 	}
 	views := []stackView{v}
 	nameViews(views)
-	snapshot := statusSnapshot(ss, answers, views, started, nil)
+	snapshot := statusSnapshot(ss, state, answers, views, started, nil)
 	out := api.StackStartResult{Shared: listed(snapshot.Shared)}
 	if len(snapshot.KnowledgeBases) == 1 {
 		out.KnowledgeBase = &snapshot.KnowledgeBases[0]
 	}
-	return out
+	return out, true
 }
 
 // startedRoot: the knowledge base a start of target ran: the root it names,
@@ -462,6 +486,10 @@ func controlStackStop(req *controlRequest, u *UI) (any, *controlFailure) {
 	if asked(p.DryRun) {
 		return api.StackStopResult{DryRun: true}, nil
 	}
+	state, ok := keptWorkers(u)
+	if !ok {
+		return nil, failed(u, api.ControlErrorCodeUnreadableState)
+	}
 	ss, answers := LoadStackSet(), askRuntimesOnce()
 	var views []stackView
 	for _, st := range localStacks(ss) {
@@ -472,7 +500,7 @@ func controlStackStop(req *controlRequest, u *UI) (any, *controlFailure) {
 		views = append(views, v)
 	}
 	nameViews(views)
-	snapshot := statusSnapshot(ss, answers, views, kbRoot{}, codespaceStacks(ss))
+	snapshot := statusSnapshot(ss, state, answers, views, kbRoot{}, codespaceStacks(ss))
 	return api.StackStopResult{KnowledgeBases: listed(snapshot.KnowledgeBases), Shared: listed(snapshot.Shared)}, nil
 }
 
@@ -632,22 +660,24 @@ func controlLogsFollow(req *controlRequest, u *UI) (any, *controlFailure) {
 	if p.Target != nil {
 		repo, root = given(p.Target.Repo), given(p.Target.Root)
 	}
-	src, ok := logSources(u, string(given(p.Runtime)), given(p.Service), repo, root)
+	src, ok := logSources(u, string(given(p.Runtime)), given(p.Service), string(given(p.Worker)), repo, root)
 	if !ok {
 		return nil, failed(u, api.ControlErrorCodeFailed)
 	}
 	// A follow runs until its sources end or it is cancelled: the next
 	// request takes its turn meanwhile.
 	req.endTurn()
-	followLogs(req.ctx, src, func(service, stream, line string) {
-		req.server.notify(req, "notifications/log", api.LogRecord{RequestId: req.id, Service: api.ServiceRole(service), Stream: api.OutputStream(stream),
+	followLogs(req.ctx, src, func(of followed, stream, line string) {
+		req.server.notify(req, "notifications/log", api.LogRecord{RequestId: req.id, Service: api.ServiceRole(of.service), Worker: stated(api.WorkerName(of.worker)), Stream: api.OutputStream(stream),
 			Line: scrubSecrets(line), ReceivedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 	})
-	followed := make([]api.ServiceRole, len(src.follow))
-	for i, service := range src.follow {
-		followed[i] = api.ServiceRole(service)
+	services := []api.ServiceRole{}
+	for _, f := range src.follow {
+		if role := api.ServiceRole(f.service); !slices.Contains(services, role) {
+			services = append(services, role)
+		}
 	}
-	return api.LogsFollowResult{Services: followed}, nil
+	return api.LogsFollowResult{Services: services}, nil
 }
 
 func controlSettingsList(req *controlRequest, u *UI) (any, *controlFailure) {

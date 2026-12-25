@@ -98,7 +98,7 @@ func TestAStartKeepsTheBlockItPlannedOnUnlessAnotherRootKeptIt(t *testing.T) {
 func TestABlockPlacesEveryPortTheLauncherChooses(t *testing.T) {
 	st := fixtureStack(t, "ollama-gemma")
 	ownVectors(st)
-	plan, err := derivePlan(st, issuerFor(t, st), nil, fixtureKB(t).key(), 1)
+	plan, err := derivePlan(st, issuerFor(t, st), nil, fixtureKB(t).key(), 1, localDefinition(st))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestNoBlockBelow101MeetsAnotherOrAMachineContainersPort(t *testing.T) {
 	placedBy := map[int]int{}
 	for block := range 101 {
 		st.KnowledgeBase.Spec.Gateway.Port = blockPort(xynologDescriptor("gateway").ports[0].port, block)
-		plan, err := derivePlan(st, issuerFor(t, st), nil, fixtureKB(t).key(), block)
+		plan, err := derivePlan(st, issuerFor(t, st), nil, fixtureKB(t).key(), block, localDefinition(st))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +193,7 @@ func TestNoBlockBelow101MeetsAnotherOrAMachineContainersPort(t *testing.T) {
 func TestABlockLeavesTheSharedQdrantWhereItsDocumentSays(t *testing.T) {
 	st := fixtureStack(t, "ollama-gemma")
 	vectors := fixtureVectorStore(t)
-	plan, err := derivePlan(st, issuerFor(t, st), vectors, fixtureKB(t).key(), 1)
+	plan, err := derivePlan(st, issuerFor(t, st), vectors, fixtureKB(t).key(), 1, localDefinition(st))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestABlockLeavesTheSharedQdrantWhereItsDocumentSays(t *testing.T) {
 func TestABlockLeavesAnExternalDaemonWhereItsDocumentSays(t *testing.T) {
 	st := fixtureStack(t, "ollama-gemma")
 	st.KnowledgeIndex.Spec.Graph.External = &api.KnowledgeIndexSpecGraphExternal{Uri: "bolt://graph.example.org:7687"}
-	plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 1)
+	plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 1, localDefinition(st))
 	if err != nil {
 		t.Fatal(err)
 	}

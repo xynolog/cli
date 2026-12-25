@@ -37,7 +37,7 @@ var librarianActors = []struct {
 // librarianEngine: the engine one actor asks, as the Librarian's document
 // states it. The actor's engine is the engines' `actors.<actor>`, and nothing
 // else: the one the Archivist's engines name. Where its provider is reached
-// and which variable holds its key are decided as the worker's engines' are
+// and which variable holds its key are decided as a worker's engines' are
 // (providerAddress, providerKeyName). An actor given no engine is refused: the
 // Librarian cannot start without both.
 func librarianEngine(p placement, actor string, engine *api.Engine) (config api.LibrarianEngineConfig, err error) {
@@ -45,8 +45,8 @@ func librarianEngine(p placement, actor string, engine *api.Engine) (config api.
 		return config, planErr(p.st.Files.Inference, "spec.engines.actors."+actor, "is not stated: the Librarian has no engine to ask — give it a provider and a model")
 	}
 	config.Engine = *engine
-	config.ApiKeyEnv = providerKeyName(p, engine.Provider)
-	config.BaseUrl, err = providerAddress(p, engine.Provider, "the Librarian")
+	config.ApiKeyEnv = providerKeyName(inferenceSource(p.st), engine.Provider)
+	config.BaseUrl, err = providerAddress(p, inferenceSource(p.st), engine.Provider, "the Librarian")
 	return config, err
 }
 
@@ -70,7 +70,7 @@ func librarianSecrets(p placement) []string {
 	add(token...)
 	for _, actor := range librarianActors {
 		if engine := actor.engine(p.st.Inference.Spec.Engines); engine != nil {
-			if name := providerKeyName(p, engine.Provider); name != nil {
+			if name := providerKeyName(inferenceSource(p.st), engine.Provider); name != nil {
 				add(*name)
 			}
 		}

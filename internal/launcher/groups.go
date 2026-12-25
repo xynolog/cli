@@ -122,6 +122,14 @@ func membersIn(order []string, because map[string]string) []groupMember {
 	return out
 }
 
+// joinNames: names as a sentence lists them: "a", "a and b", "a, b and c".
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 // optionalBackends: the telemetry backends --no-observe leaves out. Status
 // reports them, and does not count them toward its exit status.
 var optionalBackends = []string{"traces", "metrics"}

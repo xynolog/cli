@@ -66,6 +66,20 @@ func InferenceNames(root string) []string {
 	return names
 }
 
+// LoadInference reads the Inference document named name of the knowledge base
+// at root, held to its schema and to its name, which is its file's.
+func LoadInference(root, name string) (api.Inference, error) {
+	file := InferencePath(name)
+	doc, err := Read[api.Inference](filepath.Join(root, file), "Inference")
+	if err != nil {
+		return api.Inference{}, err
+	}
+	if doc.Metadata.Name != name {
+		return api.Inference{}, fmt.Errorf("%s: metadata.name is %q, and an Inference document is named by its file, %q", file, doc.Metadata.Name, name)
+	}
+	return doc, nil
+}
+
 // Load reads the knowledge base at root: its two documents and the Inference
 // document named inference. A document that does not hold to its schema is
 // refused with every place it does not; a document missing, or naming another
@@ -86,7 +100,7 @@ func Load(root, inference string) (*Stack, error) {
 	if st.KnowledgeIndex, err = Read[api.KnowledgeIndex](at(files.KnowledgeIndex), "KnowledgeIndex"); err != nil {
 		return nil, err
 	}
-	if st.Inference, err = Read[api.Inference](at(files.Inference), "Inference"); err != nil {
+	if st.Inference, err = LoadInference(root, inference); err != nil {
 		return nil, err
 	}
 	issuer := filepath.Join(Dir, IssuerFile)
@@ -99,14 +113,11 @@ func Load(root, inference string) (*Stack, error) {
 	return st, nil
 }
 
-// namesHold: each name a document gives another names the document there.
+// namesHold: the knowledge base the index names is the one there.
 func (st *Stack) namesHold() error {
 	kb := st.KnowledgeBase.Metadata.Name
 	if got := st.KnowledgeIndex.Spec.KnowledgeBase; got != kb {
 		return fmt.Errorf("%s: spec.knowledgeBase names %q, and %s is %q", st.Files.KnowledgeIndex, got, st.Files.KnowledgeBase, kb)
-	}
-	if want := strings.TrimSuffix(filepath.Base(st.Files.Inference), ".yaml"); st.Inference.Metadata.Name != want {
-		return fmt.Errorf("%s: metadata.name is %q, and an Inference document is named by its file, %q", st.Files.Inference, st.Inference.Metadata.Name, want)
 	}
 	return nil
 }

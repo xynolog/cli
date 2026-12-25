@@ -1,7 +1,10 @@
 package launcher
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -194,6 +197,12 @@ func newStubAdmin(t *testing.T, realm string, existing []map[string]any) *stubAd
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		// A client's own account: /admin/realms/<realm>/clients/<uuid>/service-account-user.
+		if id, ok := strings.CutSuffix(r.URL.Path, "/service-account-user"); ok && r.Method == http.MethodGet {
+			w.Header().Set("content-type", "application/json")
+			fmt.Fprintf(w, `{"id":%q}`, subjectOf(strings.TrimPrefix(id[strings.LastIndex(id, "/")+1:], "uuid-")))
+			return
+		}
 		// One client: /admin/realms/<realm>/clients/<uuid>
 		if strings.Contains(r.URL.Path, "/clients/") && r.Method == http.MethodPut {
 			body, _ := io.ReadAll(r.Body)
@@ -300,6 +309,26 @@ func mappersOf(client map[string]any) []any {
 	return mappers
 }
 
+// subjectOf: the subject of the account of the client named id.
+func subjectOf(id string) string { return "account-of-" + id }
+
+// locked: whether the realm holds the client named id and lets it sign in no
+// more.
+func (s *stubAdmin) locked(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.client(id)["enabled"] == false
+}
+
+// keyOf: the thumbprint of the key the client named id holds.
+func (s *stubAdmin) keyOf(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	attributes, _ := s.client(id)["attributes"].(map[string]any)
+	thumbprint, _ := attributes["jwt.credential.kid"].(string)
+	return thumbprint
+}
+
 // client: the client the realm holds as id, empty when it holds none.
 func (s *stubAdmin) client(id string) map[string]any {
 	for _, c := range s.clients {
@@ -365,7 +394,7 @@ func syncAccounts(t *testing.T, s *stubAdmin) syncReport {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := reconcileAccounts(s.srv.URL, "xynolog", token, "xynolog-gateway", testAccounts(), takeWorkersKey)
+	rep, err := reconcileAccounts(s.srv.URL, "xynolog", token, "xynolog-gateway", testAccounts())
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -379,8 +408,8 @@ func TestIdentitySyncCreatesOnlyTheMissingClients(t *testing.T) {
 
 	s := newStubAdmin(t, "xynolog", present)
 	rep := syncAccounts(t, s)
-	if len(rep.created) != 1 || rep.created[0] != serviceClientID("worker") {
-		t.Fatalf("created = %v, want exactly [%s]", rep.created, serviceClientID("worker"))
+	if len(rep.created) != 1 || rep.created[0] != workerClientID(localWorker) {
+		t.Fatalf("created = %v, want exactly [%s]", rep.created, workerClientID(localWorker))
 	}
 	if len(rep.present) != len(present) {
 		t.Fatalf("present = %v, want %d already-there clients", rep.present, len(present))
@@ -401,7 +430,7 @@ func TestIdentitySyncCreatesTheClientTheImportWOULDHave(t *testing.T) {
 	}
 	for i, want := range map[int]map[string]any{
 		0:                  serviceAccountClient(secretClients[0], secretForTest(secretClients[0]), "xynolog-gateway"),
-		len(s.created) - 1: workerClient(localWorkerLabel, testWorkerKey().registeredKey, "xynolog-gateway"),
+		len(s.created) - 1: workerClient(localWorker, testWorkerKey().registeredKey, "xynolog-gateway"),
 	} {
 		got, _ := json.Marshal(s.created[i])
 		want, _ := json.Marshal(want)
@@ -506,7 +535,7 @@ func allAccountReps() []map[string]any {
 // another changes it (restamped, unstamped).
 func accountRep(svc string) map[string]any {
 	if svc == "worker" {
-		return workerRep(localWorkerLabel, testWorkerKey().registeredKey)
+		return workerRep(localWorker, testWorkerKey().registeredKey)
 	}
 	return asListed(serviceAccountClient(svc, "unused", "xynolog-gateway"))
 }
@@ -728,64 +757,120 @@ func TestIdentitySyncReportsARefusedChange(t *testing.T) {
 	}
 }
 
-// The worker's client holds the key it checks the worker's assertions with,
-// and sync knows what that key should be: this machine's, whose public half is
-// no secret. A realm holding another — imported on another machine, or before
-// the worker key was made again — refuses every sign-in of this machine's
-// worker, and sync puts the worker key on the client, naming both, so a
-// second machine syncing the same realm visibly takes the client over.
-//
-// A start leaves the key alone: it runs at every start of every machine, so
-// two machines at one realm would take the account from each other in turn.
-func TestIdentitySyncBringsTheWorkersClientToThisMachinesKey(t *testing.T) {
-	theirs, mine := anotherWorkerKey(t), testWorkerKey().registeredKey
-	realm := func() *stubAdmin {
-		reps := allAccountReps()
-		reps[len(reps)-1] = olderWorker(workerRep(localWorkerLabel, theirs))
-		return newStubAdmin(t, "xynolog", reps)
-	}
-	holds := func(s *stubAdmin) string {
-		attributes, _ := s.client(serviceClientID("worker"))["attributes"].(map[string]any)
-		thumbprint, _ := attributes["jwt.credential.kid"].(string)
-		return thumbprint
-	}
-	want := []string{"kind=agent", "name=xynolog-worker-local", `roles=["xynolog-worker"]`}
-
-	s := realm()
-	rep := syncAccounts(t, s)
-	patch := s.updated[serviceClientID("worker")]
-	if patch["clientAuthenticatorType"] != clientJWT {
-		t.Errorf("clientAuthenticatorType = %v, want %s", patch["clientAuthenticatorType"], clientJWT)
-	}
-	attributes, _ := patch["attributes"].(map[string]any)
-	for name, want := range workerKeyAttributes(mine) {
-		if attributes[name] != want {
-			t.Errorf("attribute %s = %v, want %s", name, attributes[name], want)
-		}
-	}
-	if len(s.updated) != 1 || len(s.created) != 0 {
-		t.Errorf("want the worker's client alone changed: client PUTs %v, created %v", s.updated, s.created)
-	}
-	if len(rep.updated) != 1 || !strings.Contains(rep.updated[0], "key now "+mine.thumbprint+" (was "+theirs.thumbprint+")") {
-		t.Errorf("updated = %v, want one entry naming both keys", rep.updated)
-	}
-	if got := s.stamps(serviceClientID("worker")); !slices.Equal(got, want) {
-		t.Errorf("the worker's token says %v, want %v", got, want)
-	}
-
-	s = realm()
-	rep, err := reconcileAccounts(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", testAccounts(), leaveWorkersKey)
+// anotherMachineWorker: a worker of this machine's, on or off, with a key of
+// its own.
+func anotherMachineWorker(t *testing.T, name string, on bool) workerAccount {
+	t.Helper()
+	private, err := rsa.GenerateKey(rand.Reader, workerKeyBits)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := holds(s); got != theirs.thumbprint || len(s.updated) != 0 {
-		t.Errorf("a start gave the worker's client the key %s, and it held %s: %v", got, theirs.thumbprint, s.updated)
+	k, err := workerKeyOf(private)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := s.stamps(serviceClientID("worker")); !slices.Equal(got, want) {
-		t.Errorf("after a start the worker's token says %v, want %v", got, want)
+	return workerAccount{name: name, key: k, on: on}
+}
+
+// reconcile brings s's accounts to accounts, as a start does.
+func reconcile(s *stubAdmin, accounts realmAccounts) (syncReport, error) {
+	return reconcileAccounts(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", accounts)
+}
+
+// An account called what this machine's worker is, holding a key this machine
+// never gave it, is somebody else's worker's: every machine starts often, and
+// two at one realm would take the account in turn. So it is not taken, and the
+// realm is left whole as it was.
+func TestAnAccountThatHoldsAnotherMachinesKeyIsNotTaken(t *testing.T) {
+	theirs := anotherWorkerKey(t)
+	reps := allAccountReps()
+	reps[0] = unstamped(reps[0], "roles")
+	reps[len(reps)-1] = olderWorker(workerRep(localWorker, theirs))
+	s := newStubAdmin(t, "xynolog", reps)
+
+	_, err := reconcile(s, testAccounts())
+	var taken notOurs
+	if !errors.As(err, &taken) || taken.name != localWorker || taken.thumbprint != theirs.thumbprint {
+		t.Fatalf("err = %v, want the account refused by its worker and its key", err)
 	}
-	if len(rep.updated) != 1 || strings.Contains(rep.updated[0], "key now") {
-		t.Errorf("updated = %v, want the worker's claims and no key", rep.updated)
+	if writes := s.writes(); len(writes) != 0 {
+		t.Errorf("the realm was changed first: %v", writes)
+	}
+}
+
+// An account that holds a key this machine did give it is its own, though the
+// key has been made again since: it comes to the present one, on the same
+// client, so the worker is the one it was.
+func TestAnAccountOfThisMachinesComesToThePresentKey(t *testing.T) {
+	old, mine := anotherWorkerKey(t), testWorkerKey().registeredKey
+	reps := allAccountReps()
+	reps[len(reps)-1] = workerRep(localWorker, old)
+	s := newStubAdmin(t, "xynolog", reps)
+	accounts := testAccounts()
+	accounts.registered = map[string]string{localWorker: old.thumbprint}
+
+	rep, err := reconcile(s, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.keyOf(workerClientID(localWorker)); got != mine.thumbprint {
+		t.Errorf("the account holds %s, want %s", got, mine.thumbprint)
+	}
+	if patch := s.updated[workerClientID(localWorker)]; patch["clientAuthenticatorType"] != clientJWT {
+		t.Errorf("clientAuthenticatorType = %v, want %s", patch["clientAuthenticatorType"], clientJWT)
+	}
+	if len(s.created)+len(s.deleted) != 0 || len(s.updated) != 1 {
+		t.Errorf("want that client alone changed: PUTs %v, created %v, deleted %v", s.updated, s.created, s.deleted)
+	}
+	if len(rep.updated) != 1 || !strings.Contains(rep.updated[0], "key now "+mine.thumbprint+" (was "+old.thumbprint+")") {
+		t.Errorf("updated = %v, want one entry naming both keys", rep.updated)
+	}
+}
+
+// Each of this machine's workers has an account of its own, with its own key;
+// one that is off has its account locked, and gets the same one back, unlocked,
+// when it is on again. A worker somebody else runs is neither.
+func TestAWorkerThatIsOffIsLockedAndIsTheSameWhenItIsOnAgain(t *testing.T) {
+	cloud, alice := anotherMachineWorker(t, "cloud", true), anotherWorkerKey(t)
+	s := newStubAdmin(t, "xynolog", append(allAccountReps(), workerRep("alice", alice)))
+	accounts := testAccounts()
+	accounts.workers = append(accounts.workers, cloud)
+
+	rep, err := reconcile(s, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.created, []string{"xynolog-worker-cloud"}) || s.keyOf("xynolog-worker-cloud") != cloud.key.thumbprint {
+		t.Fatalf("created %v, holding %s; want cloud's account with cloud's key", rep.created, s.keyOf("xynolog-worker-cloud"))
+	}
+	if got, want := s.stamps("xynolog-worker-cloud"), []string{"kind=agent", "name=xynolog-worker-cloud", `roles=["xynolog-worker"]`}; !slices.Equal(got, want) {
+		t.Errorf("cloud's token says %v, want %v", got, want)
+	}
+
+	off := testAccounts()
+	off.registered = map[string]string{"cloud": cloud.key.thumbprint}
+	if rep, err = reconcile(s, off); err != nil {
+		t.Fatal(err)
+	}
+	if !s.locked("xynolog-worker-cloud") || s.locked("xynolog-worker-alice") || s.locked(workerClientID(localWorker)) {
+		t.Errorf("want cloud locked, and neither alice, whom somebody else runs, nor local")
+	}
+	if len(rep.updated) != 1 || !strings.Contains(rep.updated[0], "xynolog-worker-cloud: locked") {
+		t.Errorf("updated = %v, want cloud's lock alone", rep.updated)
+	}
+	if rep, err = reconcile(s, off); err != nil || len(rep.updated) != 0 {
+		t.Errorf("a second start changed %v, %v", rep.updated, err)
+	}
+
+	accounts.registered = off.registered
+	if rep, err = reconcile(s, accounts); err != nil {
+		t.Fatal(err)
+	}
+	if s.locked("xynolog-worker-cloud") || len(s.created) != 1 || len(s.deleted) != 0 {
+		t.Errorf("on again, cloud is locked (%v), or another account: created %v, deleted %v", s.locked("xynolog-worker-cloud"), s.created, s.deleted)
+	}
+	if len(rep.updated) != 1 || !strings.Contains(rep.updated[0], "unlocked") {
+		t.Errorf("updated = %v, want cloud unlocked alone", rep.updated)
 	}
 }
 

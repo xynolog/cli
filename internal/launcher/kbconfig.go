@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/xynolog/cli/internal/launcher/stack"
 	xynolog "github.com/xynolog/sdk/go"
@@ -71,6 +72,9 @@ func (k *kbIdentity) domain() string {
 	}
 	return k.Domain
 }
+
+// domainOf: the domain did names, as its project file declares it.
+func domainOf(did api.KbDid) string { return strings.TrimPrefix(did.String(), "did:web:") }
 
 // resource is the KB's resource identifier (xynolog.KbResource), "" when
 // there is no project file — the audience half of domain. It is the single value a

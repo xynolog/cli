@@ -73,15 +73,16 @@ type recorder interface {
 	initStack(kb kbRoot, config, addr, stage string) // begin the belief record
 	recordPorts(ports []portNeed)                    // note claimed host ports in the belief record
 	record(role, id, image, provided, endpoint, driver string)
-	servedByShared(role, container, endpoint, driver string) // the stack's role is served by the shared container
-	recorded(role string) ServiceState                       // the stack's record of a role, zero when it has none
-	containerCurrent(name, desired string) bool              // running under this runtime AND image identity matches
-	sharedRecord(name string) *ServiceState                  // a shared container's record, by name
-	sharedIssuerRealms() []string                            // the realms the shared issuer serves for the recorded stacks other than this one, sorted
-	sharedVectorsRoots() []string                            // the roots of the recorded stacks other than this one that keep their index in the shared Qdrant, sorted
-	recordShared(rec ServiceState)                           // a shared container this start ran, under this runtime
-	forgetShared(name string)                                // no shared container of the launcher's runs by this name
-	keepWorkerList(list workerList) bool                     // the knowledge bases the shared worker serves, as this start leaves them
+	servedByShared(role, container, endpoint, driver string)   // the stack's role is served by the shared container
+	recorded(role string) ServiceState                         // the stack's record of a role, zero when it has none
+	containerCurrent(name, desired string) bool                // running under this runtime AND image identity matches
+	sharedRecord(name string) *ServiceState                    // a shared container's record, by name
+	sharedIssuerRealms() []string                              // the realms the shared issuer serves for the recorded stacks other than this one, sorted
+	sharedVectorsRoots() []string                              // the roots of the recorded stacks other than this one that keep their index in the shared Qdrant, sorted
+	recordShared(rec ServiceState)                             // a shared container this start ran, under this runtime
+	forgetShared(name string)                                  // no shared container of the launcher's runs by this name
+	keepWorkers(change func(*workerState)) (workerState, bool) // what is kept of the workers, with this start's change made, as it then is
+	recordedWorkers() []string                                 // the container of each worker recorded here
 }
 
 // keeper: credentials that must OUTLIVE the stack — generated once per root and persisted,
@@ -90,7 +91,8 @@ type keeper interface {
 	jwtSecret(kb kbRoot) (string, bool)                                   // gateway token-signing key: env, else persisted per-root, else generated
 	identityAdminPassword() (string, bool)                                // the shared Keycloak's bootstrap admin password: same three sources
 	serviceClientSecret(kb kbRoot, svc string) (string, bool)             // one service's account credential, per root
-	workerKey() (workerKey, bool)                                         // the key the shared worker proves itself with, one for every knowledge base
+	workerKey(name string) (workerKey, bool)                              // the key one worker proves itself with, one for every knowledge base: kept, else generated
+	keptWorkerKey(name string) (workerKey, bool)                          // the same, the zero key when none is kept
 	daemonCredential(kb kbRoot, role string, machine bool) (string, bool) // a launcher-run daemon's password or key, generated and kept per root, or for the machine (machine)
 }
 
@@ -457,7 +459,7 @@ func (x *liveExec) stageAll(fc flowCtx, addr string) (string, bool) {
 }
 
 // sharedConfigDir: where the configs of the shared containers live,
-// beside the record: the telemetry's and the worker's. A stack's staging dir
+// beside the record: the telemetry's and the workers'. A stack's staging dir
 // goes with its stop, and a shared container outlives every stack, so its
 // live bind mount cannot be there.
 func sharedConfigDir() string {
@@ -652,8 +654,12 @@ func (x *liveExec) serviceClientSecret(kb kbRoot, svc string) (string, bool) {
 	return loadOrCreateServiceClientSecret(x.u, kb.key(), svc)
 }
 
-func (x *liveExec) workerKey() (workerKey, bool) {
-	return loadOrCreateWorkerKey(x.u)
+func (x *liveExec) workerKey(name string) (workerKey, bool) {
+	return loadOrCreateWorkerKey(x.u, name)
+}
+
+func (x *liveExec) keptWorkerKey(name string) (workerKey, bool) {
+	return keptWorkerKey(x.u, name)
 }
 
 func (x *liveExec) daemonCredential(kb kbRoot, role string, machine bool) (string, bool) {
@@ -878,7 +884,7 @@ func (x *liveExec) updateAccounts(base, realm, password, audience string, accoun
 		x.say(sayWarn, "Realm %s: whether its accounts are up to date was not looked at: %v", realm, err)
 		return realmClosed, true
 	}
-	rep, err := reconcileAccounts(base, realm, token, audience, accounts, leaveWorkersKey)
+	rep, err := reconcileAccounts(base, realm, token, audience, accounts)
 	for _, id := range rep.created {
 		x.say(sayLog, "Realm %s: created %s", realm, id)
 	}
@@ -886,10 +892,11 @@ func (x *liveExec) updateAccounts(base, realm, password, audience string, accoun
 		x.say(sayLog, "Realm %s: updated %s", realm, change)
 	}
 	if err != nil {
-		x.say(sayFail, "Realm %s: its accounts could not be brought up to date: %v", realm, err)
+		failAccounts(x.u, "Realm "+realm+": its accounts could not be brought up to date", err)
 		return realmOpened, false
 	}
-	return realmOpened, true
+	_, ok := x.keepWorkers(accounts.keepRegistered)
+	return realmOpened, ok
 }
 
 // preflightIdentity refuses the start when the realm will not honour the
@@ -919,7 +926,7 @@ func (x *liveExec) preflightIdentity(issuerBase, audience string, accounts realm
 		x.sayAccountRepairs(refused, access)
 		return false
 	}
-	x.u.Log("Service accounts: %s", x.u.Dim(fmt.Sprintf("%d verified at the realm", len(secretClients)+1)))
+	x.u.Log("Service accounts: %s", x.u.Dim(fmt.Sprintf("%d verified at the realm", len(secretClients)+len(accounts.on()))))
 
 	// The realm is created by the FIRST start and never again, so a knowledge
 	// base can configure a revocation window its realm has never heard of and
@@ -971,7 +978,8 @@ func (x *liveExec) preflightIdentity(issuerBase, audience string, accounts realm
 // instruction to run it, even to rule it out.
 func (x *liveExec) sayAccountRepairs(refused []serviceAccountFinding, access realmAccess) {
 	var secrets, variables []string // the services' clients whose sign-in was refused, and what hands a start each one's secret
-	var key, claims bool            // the worker's sign-in was refused; some token does not say what it must
+	var workers []string            // the workers' clients whose sign-in was refused
+	var claims bool                 // some token does not say what it must
 	for _, f := range refused {
 		switch {
 		case f.cause == issuerSilent:
@@ -979,14 +987,13 @@ func (x *liveExec) sayAccountRepairs(refused []serviceAccountFinding, access rea
 		case f.cause == claimsWrong:
 			claims = true
 		case f.svc == "worker":
-			key = true
+			workers = append(workers, f.worker)
 		default:
-			secrets = append(secrets, serviceClientID(f.svc))
+			secrets = append(secrets, f.clientID())
 			variables = append(variables, serviceClientSecretEnv(f.svc))
 		}
 	}
-	worker := serviceClientID("worker")
-	start, sync := x.u.Bold("xynolog start"), x.u.Bold("xynolog identity sync")
+	start := x.u.Bold("xynolog start")
 	say := func(when bool, lines ...string) {
 		if when {
 			fmt.Fprintln(os.Stderr, "\n  "+strings.Join(lines, "\n  "))
@@ -1003,11 +1010,10 @@ func (x *liveExec) sayAccountRepairs(refused []serviceAccountFinding, access rea
 			"Keycloak holds "+strings.Join(secrets, ", ")+" with another secret than this",
 			"knowledge base's, or disabled, and a start changes neither. Delete the client in",
 			"Keycloak's admin console, and run "+start+" again, which creates it.")
-		say(key,
-			"Keycloak holds "+worker+" with another key than this machine's: the account is",
-			"another machine's worker's, or this machine's key was made again. To give it to this",
-			"machine, which takes it from the worker that has it now, run "+sync+",",
-			"then "+start+". If the sync changes nothing, somebody disabled the client.")
+		say(len(workers) > 0,
+			"This start has just given Keycloak the key of the worker "+strings.Join(workers, ", ")+", and it refuses",
+			"it all the same, so something else at the realm changes that client. Look at it in",
+			"Keycloak's admin console.")
 		say(claims,
 			"This start has just set what the launcher puts in these tokens, so something else at",
 			"the realm changes them. Look for a client scope that does, in Keycloak's admin console.")
@@ -1016,10 +1022,12 @@ func (x *liveExec) sayAccountRepairs(refused []serviceAccountFinding, access rea
 			"This issuer is one you run, so its clients are yours to create. For each service named",
 			"above, create its client, enable the client-credentials grant, and supply its secret as",
 			x.u.Bold(strings.Join(variables, ", "))+".")
-		say(key,
-			"This issuer is one you run, so its clients are yours to create. Create "+worker,
-			"with the signed-JWT client authenticator, enable the client-credentials grant, and",
-			"register on it the key "+x.u.Bold("xynolog worker key")+" prints.")
+		for _, name := range workers {
+			say(true,
+				"This issuer is one you run, so its clients are yours to create. Create "+workerClientID(name),
+				"with the signed-JWT client authenticator, enable the client-credentials grant, and",
+				"register on it the key "+x.u.Bold("xynolog worker key --worker "+name)+" prints.")
+		}
 		say(claims,
 			"This issuer is one you run, so what its tokens say is yours to set there.")
 	}
@@ -1043,7 +1051,11 @@ func (x *liveExec) dumpLogs(container, svc string) {
 	for _, l := range lines {
 		fmt.Fprintln(os.Stderr, "    "+l)
 	}
-	fmt.Fprintf(os.Stderr, "  Full logs:  xynolog logs --service %s\n", svc)
+	whose := "--service " + svc
+	if svc == "worker" {
+		whose = "--worker " + workerIn(container)
+	}
+	fmt.Fprintf(os.Stderr, "  Full logs:  xynolog logs %s\n", whose)
 }
 
 // containerCurrent: is the container `name` RUNNING under this start's
@@ -1101,13 +1113,19 @@ func (x *liveExec) recordShared(rec ServiceState) {
 
 func (x *liveExec) forgetShared(name string) { forgetShared(name) }
 
-func (x *liveExec) keepWorkerList(list workerList) bool {
-	if err := saveWorkerList(list); err != nil {
-		x.u.Fail("Keeping the knowledge bases the shared worker serves: %v", err)
-		return false
+func (x *liveExec) keepWorkers(change func(*workerState)) (workerState, bool) {
+	state, err := changeWorkerState(func(s *workerState) error {
+		change(s)
+		return nil
+	})
+	if err != nil {
+		x.u.Fail("Keeping which knowledge bases the workers serve: %v", err)
+		return workerState{}, false
 	}
-	return true
+	return state, true
 }
+
+func (x *liveExec) recordedWorkers() []string { return workerContainers(LoadStackSet()) }
 
 func (x *liveExec) ensureModels(base string, models []modelNeed) {
 	ensureOllamaModels(x.u, base, models)
@@ -1477,9 +1495,11 @@ func (x *planExec) serviceClientSecret(_ kbRoot, svc string) (string, bool) {
 	return "<" + svc + "-client-secret>", true
 }
 
-func (x *planExec) workerKey() (workerKey, bool) {
-	return workerKey{registeredKey: registeredKey{public: "<worker-public-key>", thumbprint: "<worker-key-thumbprint>"}, private: "<worker-key>"}, true
+func (x *planExec) workerKey(name string) (workerKey, bool) {
+	return workerKey{registeredKey: registeredKey{public: "<worker-" + name + "-public-key>", thumbprint: "<worker-" + name + "-key-thumbprint>"}, private: "<worker-" + name + "-key>"}, true
 }
+
+func (x *planExec) keptWorkerKey(string) (workerKey, bool) { return workerKey{}, true }
 
 func (x *planExec) daemonCredential(_ kbRoot, role string, _ bool) (string, bool) {
 	return "<" + daemonCredentials[role].custody + ">", true
@@ -1530,21 +1550,35 @@ func (x *planExec) sharedIssuerRealms() []string         { return nil }
 func (x *planExec) sharedVectorsRoots() []string         { return nil }
 func (x *planExec) recordShared(ServiceState)            {}
 func (x *planExec) forgetShared(string)                  {}
+func (x *planExec) recordedWorkers() []string            { return nil }
 
-func (x *planExec) keepWorkerList(list workerList) bool {
-	var domains []string
-	for _, kb := range list.Local {
-		domains = append(domains, kb.Domain+" (local)")
+// keepWorkers makes the change of what is kept, for the plan to go on from, and
+// keeps nothing.
+func (x *planExec) keepWorkers(change func(*workerState)) (workerState, bool) {
+	state, err := loadWorkerState()
+	if err != nil {
+		x.c("%v", err)
+		return workerState{}, false
 	}
-	for _, kb := range list.Added {
-		domains = append(domains, kb.Domain+" (added, offered "+kb.EnginesOf+"'s engines)")
+	state = state.clone()
+	change(&state)
+	var serving []string
+	for _, name := range workersInOrder(state.Workers) {
+		w := state.Workers[name]
+		var domains []string
+		for _, kb := range w.Local {
+			domains = append(domains, kb.Domain)
+		}
+		for _, kb := range w.Elsewhere {
+			domains = append(domains, kb.Domain+" (somebody else runs it)")
+		}
+		serving = append(serving, name+" serves "+strings.Join(domains, " and "))
 	}
-	if len(domains) == 0 {
-		x.c("remove <data-home>/shared/%s: the worker's list is empty", workerListFile)
-		return true
+	if len(serving) == 0 {
+		serving = []string{"none serves anything"}
 	}
-	x.c("write <data-home>/shared/%s: the worker's list, %s", workerListFile, strings.Join(domains, ", "))
-	return true
+	x.c("write <data-home>/shared/%s: the workers, %s", workerStateFile, strings.Join(serving, "; "))
+	return state, true
 }
 
 // --dry-run reaches for nothing: whether the realm honours a credential is a
@@ -1558,8 +1592,10 @@ func (x *planExec) preflightIdentity(issuerBase, audience string, accounts realm
 	for _, svc := range secretClients {
 		x.c("client-credentials grant at %s as %s — %s", issuerBase, serviceClientID(svc), require(svc))
 	}
-	x.c("client-credentials grant at %s as %s, by an assertion signed with the shared worker key (%s) — %s; warn without a `%s`",
-		issuerBase, serviceClientID("worker"), accounts.worker.thumbprint, require("worker"), nameClaim)
+	for _, w := range accounts.on() {
+		x.c("client-credentials grant at %s as %s, by an assertion signed with its key (%s) — %s; warn without a `%s`",
+			issuerBase, workerClientID(w.name), w.key.thumbprint, require("worker"), nameClaim)
+	}
 	x.c("device authorization at %s as %s — require the grant to be enabled for it", issuerBase, xynolog.ScriptClientID)
 	x.c("authorization request at %s as %s — require a redirect to %s", issuerBase, xynolog.BrowserClientID, browserRedirect(browserPort))
 	x.c("the same request carrying NO code challenge — require it to be refused, so PKCE is enforced rather than merely offered")
@@ -1573,7 +1609,7 @@ func (x *planExec) preflightIdentity(issuerBase, audience string, accounts realm
 // updateAccounts states what it asks and what it changes, from the statement
 // the live run reconciles to.
 func (x *planExec) updateAccounts(base, realm, _, _ string, _ realmAccounts) (realmAccess, bool) {
-	x.c("bring the accounts of realm %q up to date at %s/admin/realms as %s: create each client it lacks, and have every service's token say `%s` %q, and every worker's `%s` %q and its `%s`; warn and go on where %s is refused",
+	x.c("bring the accounts of realm %q up to date at %s/admin/realms as %s: create each client it lacks, lock each of this machine's workers that is off here, and have every service's token say `%s` %q, and every worker's `%s` %q and its `%s`; warn and go on where %s is refused",
 		realm, base, keycloakAdminUser, rolesClaim, accountRoles("gateway"), rolesClaim, accountRoles("worker"), nameClaim, keycloakAdminUser)
 	return realmOpened, true
 }

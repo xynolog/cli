@@ -88,7 +88,7 @@ func TestIdentitySyncLive(t *testing.T) {
 	//    And for the worker, by the assertion the preflight signs: Keycloak
 	//    checks it with the key sync registered, and stamps the worker's role
 	//    and name.
-	liveWorkerClaims(t, issuer, tokenEndpoint, localWorkerLabel, testWorkerKey(), audience)
+	liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)
 
 	// 3. Idempotent against a real realm, not just a stub — the worker's key
 	//    as Keycloak lists it back included.
@@ -165,7 +165,7 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 	if err := json.Unmarshal(keycloakRealmJSON(realm, audience, 3000, keycloakAccessTokenLifespan, testAccounts()), &doc); err != nil {
 		t.Fatal(err)
 	}
-	keys := map[string]workerKey{localWorkerLabel: testWorkerKey()}
+	keys := map[string]workerKey{localWorker: testWorkerKey()}
 	granted := func(label string, change func(map[string]any) map[string]any) {
 		private, err := rsa.GenerateKey(rand.Reader, workerKeyBits)
 		if err != nil {
@@ -214,11 +214,11 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 		}
 		before[label] = claims
 	}
-	if findings := checkServiceAccountClaims("worker", before[localWorkerLabel], audience); len(findings) != 2 {
+	if findings := checkServiceAccountClaims("worker", before[localWorker], audience); len(findings) != 2 {
 		t.Fatalf("the older realm's worker: %v, want a role too many and no name", findings)
 	}
 
-	rep, err := reconcileAccounts(base, realm, tok, audience, testAccounts(), leaveWorkersKey)
+	rep, err := reconcileAccounts(base, realm, tok, audience, testAccounts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 		}
 	}
 
-	rep, err = reconcileAccounts(base, realm, tok, audience, testAccounts(), leaveWorkersKey)
+	rep, err = reconcileAccounts(base, realm, tok, audience, testAccounts())
 	if err != nil {
 		t.Fatal(err)
 	}
