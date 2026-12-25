@@ -172,3 +172,30 @@ func TestTheWorkerDocumentIsChangedByEditingIt(t *testing.T) {
 		t.Errorf("the worker's setting is changed by %q, which names no document", got)
 	}
 }
+
+// A document is written once, so an upgraded launcher finds an older release
+// in it. Only one of Xynolog's own images at an older release is behind: a
+// tag that is no release says nothing of its age.
+func TestAWorkerDocumentIsBehindTheLauncherAtAnOlderRelease(t *testing.T) {
+	for _, c := range []struct {
+		image, launcher string
+		release         string
+		behind          bool
+	}{
+		{xynologImage("worker", "26.12.1"), "26.12.2", "26.12.1", true},
+		{xynologImage("worker", "26.9.4"), "26.10.0", "26.9.4", true},
+		{xynologImage("worker", "26.12.1") + "@sha256:" + strings.Repeat("0", 64), "27.1.0", "26.12.1", true},
+		{xynologImage("worker", "26.12.1"), "26.12.1", "", false},
+		{xynologImage("worker", "26.12.10"), "26.12.9", "", false},
+		{xynologImage("worker", "latest"), "26.12.1", "", false},
+		{xynologImage("worker", "local"), "26.12.1", "", false},
+		{xynologImage("worker", "26.12.1"), "local", "", false},
+		{"registry.example/worker:1.0.0", "26.12.1", "", false},
+	} {
+		var doc workerPoolDocument
+		doc.spec.Worker.Image = api.Image(c.image)
+		if release, behind := doc.behind(c.launcher); release != c.release || behind != c.behind {
+			t.Errorf("%s with a launcher of images %s: %q %t, want %q %t", c.image, c.launcher, release, behind, c.release, c.behind)
+		}
+	}
+}

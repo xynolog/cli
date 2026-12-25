@@ -7970,6 +7970,25 @@ func TestTheWorkerRunsWhatItsDocumentSays(t *testing.T) {
 	}
 }
 
+// A worker's document that names an older images release than the launcher's
+// is told of at a start, with the release to write and the file to write it in.
+func TestAStartTellsOfAWorkerOlderThanTheLauncher(t *testing.T) {
+	s := newScenario(t, "container")
+	const behind = "names the images release"
+	stdout, stderr, code := s.run(t, "start", "--dry-run")
+	if code != 0 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	mustNotContain(t, "a start on the launcher's own release", stdout+stderr, behind)
+
+	editSharedDocument(t, s, "worker", "workers.yaml", "xynolog-worker:"+imagesRelease, "xynolog-worker:26.10.3")
+	stdout, stderr, code = s.run(t, "start", "--dry-run")
+	if code != 0 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	mustContain(t, "a start on an older one", stdout+stderr, behind+" 26.10.3", imagesRelease, sharedDocumentFor(s.home, "workers.yaml"))
+}
+
 // A worker document that does not hold is refused, with its file and the
 // line of what it refuses, before anything is stopped or started: by a start,
 // by a start of the worker alone, and by a dry run.

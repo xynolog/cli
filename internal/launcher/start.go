@@ -488,6 +488,7 @@ func Start(u *UI, args []string) int {
 			if !ok {
 				return 1
 			}
+			workers.tellWhenBehind(u)
 			plan.runWorkerAs(workers)
 		}
 	}
