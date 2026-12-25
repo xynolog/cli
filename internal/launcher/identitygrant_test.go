@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // anotherWorkerKey: the key of a worker on somebody else's machine.
@@ -33,13 +35,13 @@ func anotherWorkerKey(t *testing.T) registeredKey {
 }
 
 // A grant creates one client, the one the realm document would render for a
-// worker under that label holding that key: no second shape for a granted
+// worker of that name holding that key: no second shape for a granted
 // worker, and nothing else in the realm touched.
 func TestAGrantCreatesOneClientAsTheRealmRendersAWorker(t *testing.T) {
 	k := anotherWorkerKey(t)
 	s := newStubAdmin(t, "xynolog", allAccountReps())
 
-	rep, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "alice", k)
+	rep, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "alice", k)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -62,7 +64,7 @@ func TestAGrantOfTheSameKeyAgainChangesNothing(t *testing.T) {
 	k := anotherWorkerKey(t)
 	s := newStubAdmin(t, "xynolog", append(allAccountReps(), workerRep("alice", k)))
 
-	rep, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "alice", k)
+	rep, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "alice", k)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -80,7 +82,7 @@ func TestAGrantBringsAnOlderOneUpToDate(t *testing.T) {
 	k := anotherWorkerKey(t)
 	s := newStubAdmin(t, "xynolog", append(allAccountReps(), olderWorker(workerRep("alice", k))))
 
-	rep, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "alice", k)
+	rep, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "alice", k)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -92,14 +94,14 @@ func TestAGrantBringsAnOlderOneUpToDate(t *testing.T) {
 	}
 }
 
-// Another key under the same label replaces the old one on the same client,
+// Another key under the same name replaces the old one on the same client,
 // so the worker keeps its account, and with it its identity: the client is
 // updated, never deleted and made again.
 func TestAGrantOfANewKeyReplacesTheOldOnTheSameClient(t *testing.T) {
 	old, k := anotherWorkerKey(t), anotherWorkerKey(t)
 	s := newStubAdmin(t, "xynolog", append(allAccountReps(), workerRep("alice", old)))
 
-	rep, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "alice", k)
+	rep, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "alice", k)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -119,13 +121,13 @@ func TestAGrantOfANewKeyReplacesTheOldOnTheSameClient(t *testing.T) {
 	}
 }
 
-// A revoke deletes the client granted under that label, and no other: not
-// another grant, not the shared worker, not a service's.
+// A revoke deletes the client granted under that name, and no other: not
+// another grant, not this machine's worker, not a service's.
 func TestARevokeDeletesThatClientAndNoOther(t *testing.T) {
 	s := newStubAdmin(t, "xynolog", append(allAccountReps(),
 		workerRep("alice", anotherWorkerKey(t)), workerRep("bob", anotherWorkerKey(t))))
 
-	revoked, _, err := revokeWorker(s.srv.URL, "xynolog", "admin", "pw", "alice")
+	revoked, err := revokeWorker(s.srv.URL, "xynolog", "admin-token", "alice")
 	if err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
@@ -137,21 +139,17 @@ func TestARevokeDeletesThatClientAndNoOther(t *testing.T) {
 	}
 }
 
-// Revoking a label nothing was granted under deletes nothing, and answers the
-// labels that are granted — the shared worker not among them — so a
-// mistyped label says so rather than passing for a revocation.
+// Revoking a name nothing was granted under deletes nothing, and says so
+// rather than passing for a revocation.
 func TestARevokeOfNoGrantDeletesNothing(t *testing.T) {
 	s := newStubAdmin(t, "xynolog", append(allAccountReps(), workerRep("bob", anotherWorkerKey(t))))
 
-	revoked, granted, err := revokeWorker(s.srv.URL, "xynolog", "admin", "pw", "alice")
+	revoked, err := revokeWorker(s.srv.URL, "xynolog", "admin-token", "alice")
 	if err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	if revoked || len(s.deleted) != 0 {
-		t.Fatalf("revoked=%v, deleted %v, for a label nothing was granted under", revoked, s.deleted)
-	}
-	if !slices.Equal(granted, []string{"bob"}) {
-		t.Errorf("granted = %v, want [bob]", granted)
+		t.Fatalf("revoked=%v, deleted %v, for a name nothing was granted under", revoked, s.deleted)
 	}
 }
 
@@ -159,10 +157,10 @@ func TestARevokeOfNoGrantDeletesNothing(t *testing.T) {
 // and Keycloak keeps a client's own account with it.
 func TestGrantAndRevokeTouchNoUsersEndpoint(t *testing.T) {
 	s := newStubAdmin(t, "xynolog", allAccountReps())
-	if _, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "alice", anotherWorkerKey(t)); err != nil {
+	if _, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "alice", anotherWorkerKey(t)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := revokeWorker(s.srv.URL, "xynolog", "admin", "pw", "alice"); err != nil {
+	if _, err := revokeWorker(s.srv.URL, "xynolog", "admin-token", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if s.touched("/users") {
@@ -247,34 +245,37 @@ func TestAGrantRefusesAKeyItMustNotRegister(t *testing.T) {
 	}
 }
 
-// A label names the worker's client, so it is plain; and it is never this
-// machine's own worker's, whose key sync keeps and would put back.
-func TestAGrantLabelIsChecked(t *testing.T) {
-	for _, label := range []string{"alice", "a", "team-7", strings.Repeat("a", 40)} {
-		if err := checkGrantLabel(label); err != nil {
-			t.Errorf("%q refused: %v", label, err)
-		}
+// The workers other people run are every worker the realm holds but this
+// machine's, which it knows by the key each account holds and not by its name:
+// one that is off, or whose key was made again, is still its own, and one that
+// is called what this machine's is, and holds a key it never gave, is not.
+func TestTheWorkersOfOthersAreNoneOfThisMachines(t *testing.T) {
+	harness.Home(t)
+	u := NewUI(true)
+	local, ok := loadOrCreateWorkerKey(u, localWorker)
+	if !ok {
+		t.Fatal("no key")
 	}
-	for _, label := range []string{localWorkerLabel, "", "Alice", "-alice", "alice-", "a_b", "a.b", strings.Repeat("a", 41)} {
-		if checkGrantLabel(label) == nil {
-			t.Errorf("%q taken as a label", label)
-		}
+	if _, ok := loadOrCreateWorkerKey(u, "cloud"); !ok {
+		t.Fatal("no key")
 	}
-}
+	old, alice, theirs := anotherWorkerKey(t), anotherWorkerKey(t), anotherWorkerKey(t)
+	changed(t, func(s *workerState) { s.registered("a.example:kb", "removed", old.thumbprint) })
+	locked := workerRep("alice", alice)
+	locked["enabled"] = false
+	s := newStubAdmin(t, "xynolog", append(allAccountReps()[:len(secretClients)],
+		workerRep(localWorker, local.registeredKey), workerRep("cloud", theirs), workerRep("removed", old), locked))
 
-// The bootstrap admin's login refused: a grant and a revoke each say so, and
-// change nothing.
-func TestGrantAndRevokeReportARefusedAdminLogin(t *testing.T) {
-	s := newStubAdmin(t, "xynolog", append(allAccountReps(), workerRep("alice", anotherWorkerKey(t))))
-	s.badLogin = true
-	if _, err := grantWorker(s.srv.URL, "xynolog", "admin", "wrong", "xynolog-gateway", "bob", anotherWorkerKey(t)); err == nil || !strings.Contains(err.Error(), "admin") {
-		t.Errorf("grant: err = %v, want the admin login named", err)
+	others, err := otherWorkers(u, s.srv.URL, "xynolog", "admin-token", "a.example:kb")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if revoked, _, err := revokeWorker(s.srv.URL, "xynolog", "admin", "wrong", "alice"); revoked || err == nil || !strings.Contains(err.Error(), "admin") {
-		t.Errorf("revoke: revoked=%v, err = %v, want the admin login named", revoked, err)
+	want := []realmWorker{
+		{name: "alice", subject: subjectOf("xynolog-worker-alice")},
+		{name: "cloud", subject: subjectOf("xynolog-worker-cloud"), enabled: true},
 	}
-	if len(s.created)+len(s.updated)+len(s.deleted) != 0 {
-		t.Errorf("a refused login changed the realm: POST %v, PUT %v, DELETE %v", s.created, s.updated, s.deleted)
+	if !slices.Equal(others, want) {
+		t.Errorf("others = %+v, want %+v", others, want)
 	}
 }
 
@@ -290,15 +291,15 @@ func TestGrantAndRevokeReportARefusedChange(t *testing.T) {
 		want string
 	}{
 		{"a new grant", func() error {
-			_, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "bob", anotherWorkerKey(t))
+			_, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "bob", anotherWorkerKey(t))
 			return err
 		}, "creating xynolog-worker-bob: HTTP 403"},
 		{"a new key", func() error {
-			_, err := grantWorker(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", "alice", anotherWorkerKey(t))
+			_, err := grantWorker(s.srv.URL, "xynolog", "admin-token", "xynolog-gateway", "alice", anotherWorkerKey(t))
 			return err
 		}, "updating xynolog-worker-alice: HTTP 403"},
 		{"a revoke", func() error {
-			revoked, _, err := revokeWorker(s.srv.URL, "xynolog", "admin", "pw", "alice")
+			revoked, err := revokeWorker(s.srv.URL, "xynolog", "admin-token", "alice")
 			if revoked {
 				t.Error("a refused revoke reported the worker revoked")
 			}

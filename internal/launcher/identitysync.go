@@ -23,16 +23,20 @@ package launcher
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	xynolog "github.com/xynolog/sdk/go"
+	"github.com/xynolog/sdk/go/api"
 )
 
 var adminHTTP = &http.Client{Transport: launcherTransport, Timeout: 15 * time.Second}
@@ -59,7 +63,7 @@ func syncRealm(adminBase, realm, adminUser, adminPass, audience string, lifespan
 	if err != nil {
 		return syncReport{}, err
 	}
-	rep, err := reconcileAccounts(base, realm, token, audience, accounts, takeWorkersKey)
+	rep, err := reconcileAccounts(base, realm, token, audience, accounts)
 	if err != nil {
 		return rep, err
 	}
@@ -317,26 +321,54 @@ func updateClientMapper(base, realm, token, uuid, mapperID string, mapper map[st
 	return nil
 }
 
-// What reconcileAccounts does with a client of this machine's worker that
-// holds another key. A command its owner gives takes the client over, and
-// says whose it was. A start leaves it, and the preflight refuses: every
-// machine starts often, and two at one realm would take it in turn.
-const (
-	takeWorkersKey  = true
-	leaveWorkersKey = false
-)
+// notOurs: the account a worker of this machine's is to have holds a key this
+// machine never gave it.
+type notOurs struct{ name, thumbprint string }
+
+func (e notOurs) Error() string {
+	return fmt.Sprintf("%s holds the key %s, which this machine did not give it: it is a worker's that somebody else runs, or this machine's from before its key was made again", workerClientID(e.name), e.thumbprint)
+}
+
+// failAccounts says that what failed, by err. One that is notOurs is said with
+// both ways out: somebody else's worker has the name, or this machine lost the
+// key the account holds.
+func failAccounts(u *UI, what string, err error) {
+	var taken notOurs
+	if !errors.As(err, &taken) {
+		u.Fail("%s: %v", what, err)
+		return
+	}
+	u.Refuse(api.ControlErrorCodeWorkerNameTaken, "%s: %v", what, err)
+	fmt.Fprintf(os.Stderr, "  If somebody else runs that worker, switch this machine's off here, and use one with a name of its own:\n")
+	fmt.Fprintf(os.Stderr, "    xynolog worker kb remove --worker %s\n", taken.name)
+	fmt.Fprintf(os.Stderr, "    xynolog worker add <name> --inference <provider>\n")
+	fmt.Fprintf(os.Stderr, "  If it was this machine's, give the account the key this machine has now:\n")
+	fmt.Fprintf(os.Stderr, "    xynolog worker key --worker %s > worker-key.json\n", taken.name)
+	fmt.Fprintf(os.Stderr, "    xynolog identity grant %s --key worker-key.json\n", taken.name)
+}
 
 // reconcileAccounts brings every account of Xynolog's own at realm to what
-// the realm document states: each service's, this machine's worker's, and that
-// of each worker a grant let in. One of this knowledge base's that the realm
-// lacks is created. One it holds may predate a claim, or a role's coming off
-// it, so its claims are reconciled (reconcileClaim). A secret never is: the
-// launcher cannot know what the realm holds. Nor is a granted worker's key,
-// which is its owner's.
-func reconcileAccounts(base, realm, token, audience string, accounts realmAccounts, takeKey bool) (syncReport, error) {
+// the realm document states: each service's, each of this machine's workers',
+// and that of each worker a grant let in. One of this knowledge base's that
+// the realm lacks is created. One it holds may predate a claim, or a role's
+// coming off it, so its claims are reconciled (reconcileClaim).
+//
+// An account of this machine's worker, known by its key and not its name,
+// comes to hold the worker's present key, and is enabled where the worker is
+// on and locked where it is off. One that holds a key this machine never gave
+// it is not taken: every machine starts often, and two at one realm would take
+// it in turn. Nothing is changed then (notOurs). A granted worker's key and
+// whether it is enabled are not this machine's to say, and a service's secret
+// never is reconciled: the launcher cannot know what the realm holds.
+func reconcileAccounts(base, realm, token, audience string, accounts realmAccounts) (syncReport, error) {
 	have, err := existingClients(base, realm, token)
 	if err != nil {
 		return syncReport{}, err
+	}
+	for _, w := range accounts.on() {
+		if c, held := have[workerClientID(w.name)]; held && !accounts.ours(w.name, c.thumbprint()) {
+			return syncReport{}, notOurs{w.name, c.thumbprint()}
+		}
 	}
 	var rep syncReport
 	for _, svc := range secretClients {
@@ -344,21 +376,42 @@ func reconcileAccounts(base, realm, token, audience string, accounts realmAccoun
 			return rep, err
 		}
 	}
-	mine := accounts.worker.registeredKey
-	key := &mine
-	if !takeKey {
-		key = nil
-	}
-	if err := reconcileAccount(base, realm, token, have, workerClient(localWorkerLabel, mine, audience), workerClaims(localWorkerLabel), key, &rep); err != nil {
-		return rep, err
-	}
-	for _, label := range grantedLabels(have) {
-		id := workerClientID(label)
-		if err := reconcileHeld(base, realm, token, id, have[id], workerClaims(label), nil, &rep); err != nil {
+	on := map[string]bool{}
+	for _, w := range accounts.on() {
+		on[w.name] = true
+		if err := reconcileAccount(base, realm, token, have, workerClient(w.name, w.key.registeredKey, audience), workerClaims(w.name), &w.key.registeredKey, &rep); err != nil {
 			return rep, err
 		}
 	}
+	for _, name := range workersHeld(have) {
+		if on[name] {
+			continue
+		}
+		c := have[workerClientID(name)]
+		if err := reconcileHeld(base, realm, token, workerClientID(name), c, workerClaims(name), nil, &rep); err != nil {
+			return rep, err
+		}
+		if accounts.ours(name, c.thumbprint()) {
+			if err := lockAccount(base, realm, token, workerClientID(name), c, &rep); err != nil {
+				return rep, err
+			}
+		}
+	}
 	return rep, nil
+}
+
+// lockAccount locks the account whose client the realm holds as c, under id:
+// it signs in no more, and a token it holds runs out within the realm's
+// lifetime. It stays the same account, for when it is unlocked.
+func lockAccount(base, realm, token, id string, c existingClient, rep *syncReport) error {
+	if !c.enabled() {
+		return nil
+	}
+	if err := updateClient(base, realm, token, c.uuid, map[string]any{"enabled": false}); err != nil {
+		return fmt.Errorf("locking %s: %w", id, err)
+	}
+	rep.updated = append(rep.updated, id+": locked, since the worker is off here")
+	return nil
 }
 
 // reconcileAccount: the account whose client the realm document renders as
@@ -376,8 +429,8 @@ func reconcileAccount(base, realm, token string, have map[string]existingClient,
 	return nil
 }
 
-// reconcileHeld brings c, the client the realm holds as id, to claims, and to
-// key when one is given.
+// reconcileHeld brings c, the client the realm holds as id, to claims, and,
+// when a key is given, to that key and enabled.
 func reconcileHeld(base, realm, token, id string, c existingClient, claims []stampedClaim, key *registeredKey, rep *syncReport) error {
 	var changes []string
 	for _, claim := range claims {
@@ -390,13 +443,11 @@ func reconcileHeld(base, realm, token, id string, c existingClient, claims []sta
 		}
 	}
 	if key != nil {
-		change, err := reconcileWorkerKey(base, realm, token, c, *key)
+		admitted, err := reconcileWorkerKey(base, realm, token, c, *key)
 		if err != nil {
 			return fmt.Errorf("updating %s: %w", id, err)
 		}
-		if change != "" {
-			changes = append(changes, change)
-		}
+		changes = append(changes, admitted...)
 	}
 	if len(changes) == 0 {
 		rep.present = append(rep.present, id)
@@ -406,16 +457,13 @@ func reconcileHeld(base, realm, token, id string, c existingClient, claims []sta
 	return nil
 }
 
-// reconcileWorkerKey brings a worker's client to k: its public half is no
-// secret, so the launcher knows what the realm should hold — this machine's
-// key for its own worker, the key a grant names for another. A new key
-// replaces the old on the same client, so the worker keeps its account. For
-// this machine's worker, another machine's launcher syncing the same realm
-// takes the client over, so the change names both keys, and the machine that
-// lost it is refused at its next start rather than left to fail at a sign-in.
+// reconcileWorkerKey brings a worker's client to k, and enabled: its public
+// half is no secret, so the launcher knows what the realm should hold — this
+// machine's key for its own worker, the key a grant names for another. A new
+// key replaces the old on the same client, so the worker keeps its account.
 //
-// Returns what changed, for the report; "" when the client already holds it.
-func reconcileWorkerKey(base, realm, token string, c existingClient, k registeredKey) (string, error) {
+// Returns what changed, for the report.
+func reconcileWorkerKey(base, realm, token string, c existingClient, k registeredKey) ([]string, error) {
 	want := workerKeyAttributes(k)
 	attributes, _ := c.rep["attributes"].(map[string]any)
 	authenticator, _ := c.rep["clientAuthenticatorType"].(string)
@@ -425,20 +473,32 @@ func reconcileWorkerKey(base, realm, token string, c existingClient, k registere
 			agrees = false
 		}
 	}
-	if agrees {
-		return "", nil
+	patch := map[string]any{}
+	var changes []string
+	if !agrees {
+		patch["clientAuthenticatorType"], patch["attributes"] = clientJWT, want
+		changes = append(changes, fmt.Sprintf("key now %s (was %s)", k.thumbprint, cmp.Or(c.thumbprint(), "none")))
 	}
-	if err := updateClient(base, realm, token, c.uuid, map[string]any{
-		"clientAuthenticatorType": clientJWT,
-		"attributes":              want,
-	}); err != nil {
-		return "", err
+	if !c.enabled() {
+		patch["enabled"] = true
+		changes = append(changes, "unlocked")
 	}
-	was, _ := attributes["jwt.credential.kid"].(string)
-	if was == "" {
-		was = "none"
+	if len(patch) == 0 {
+		return nil, nil
 	}
-	return fmt.Sprintf("key now %s (was %s)", k.thumbprint, was), nil
+	return changes, updateClient(base, realm, token, c.uuid, patch)
+}
+
+// workersHeld: the name of every worker whose client is in have, sorted.
+func workersHeld(have map[string]existingClient) []string {
+	var names []string
+	for id := range have {
+		if name, worker := strings.CutPrefix(id, workerClientPrefix); worker {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // adminToken: the bootstrap admin's password grant against the MASTER realm,
@@ -484,6 +544,21 @@ func adminToken(base, user, pass string) (string, error) {
 type existingClient struct {
 	uuid string
 	rep  map[string]any
+}
+
+// thumbprint: the key a worker's client names its assertions' key by; "" for
+// one that holds none.
+func (c existingClient) thumbprint() string {
+	attributes, _ := c.rep["attributes"].(map[string]any)
+	kid, _ := attributes["jwt.credential.kid"].(string)
+	return kid
+}
+
+// enabled: whether the realm lets the client sign in. Keycloak states it of
+// every client.
+func (c existingClient) enabled() bool {
+	enabled, _ := c.rep["enabled"].(bool)
+	return enabled
 }
 
 func existingClients(base, realm, token string) (map[string]existingClient, error) {

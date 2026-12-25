@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -88,7 +89,7 @@ func TestIdentitySyncLive(t *testing.T) {
 	//    And for the worker, by the assertion the preflight signs: Keycloak
 	//    checks it with the key sync registered, and stamps the worker's role
 	//    and name.
-	liveWorkerClaims(t, issuer, tokenEndpoint, localWorkerLabel, testWorkerKey(), audience)
+	liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)
 
 	// 3. Idempotent against a real realm, not just a stub — the worker's key
 	//    as Keycloak lists it back included.
@@ -165,7 +166,7 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 	if err := json.Unmarshal(keycloakRealmJSON(realm, audience, 3000, keycloakAccessTokenLifespan, testAccounts()), &doc); err != nil {
 		t.Fatal(err)
 	}
-	keys := map[string]workerKey{localWorkerLabel: testWorkerKey()}
+	keys := map[string]workerKey{localWorker: testWorkerKey()}
 	granted := func(label string, change func(map[string]any) map[string]any) {
 		private, err := rsa.GenerateKey(rand.Reader, workerKeyBits)
 		if err != nil {
@@ -214,11 +215,11 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 		}
 		before[label] = claims
 	}
-	if findings := checkServiceAccountClaims("worker", before[localWorkerLabel], audience); len(findings) != 2 {
+	if findings := checkServiceAccountClaims("worker", before[localWorker], audience); len(findings) != 2 {
 		t.Fatalf("the older realm's worker: %v, want a role too many and no name", findings)
 	}
 
-	rep, err := reconcileAccounts(base, realm, tok, audience, testAccounts(), leaveWorkersKey)
+	rep, err := reconcileAccounts(base, realm, tok, audience, testAccounts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,12 +233,101 @@ func TestAStartBringsAnOlderRealmUpToDateLive(t *testing.T) {
 		}
 	}
 
-	rep, err = reconcileAccounts(base, realm, tok, audience, testAccounts(), leaveWorkersKey)
+	rep, err = reconcileAccounts(base, realm, tok, audience, testAccounts())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rep.created)+len(rep.updated) != 0 {
 		t.Errorf("the next start changed the realm again: created %v, updated %v", rep.created, rep.updated)
+	}
+}
+
+// A worker switched off at a knowledge base, against a REAL Keycloak: whether
+// its account is then refused a token by the key that opened it, and whether the
+// one it gets when it is on again names the same subject, by which the record
+// knows its past work. Another worker's account is untouched by it, one that
+// another machine's key opens is not taken, and no worker is among the people.
+func TestAWorkerSwitchedOffIsLockedLive(t *testing.T) {
+	base := os.Getenv("XYNOLOG_LIVE_KEYCLOAK")
+	pw := os.Getenv("KC_BOOTSTRAP_ADMIN_PASSWORD")
+	if base == "" || pw == "" {
+		t.Skip("set XYNOLOG_LIVE_KEYCLOAK and KC_BOOTSTRAP_ADMIN_PASSWORD to run")
+	}
+	base = strings.TrimSuffix(base, "/")
+	const realm = "xynolog-locktest"
+	const audience = "did:web:example.test:locktest"
+
+	cloud := anotherMachineWorker(t, "cloud", true)
+	accounts := func(cloudOn bool) realmAccounts {
+		a := testAccounts()
+		w := cloud
+		w.on = cloudOn
+		a.workers = append(a.workers, w)
+		return a
+	}
+	tok, err := adminToken(base, keycloakAdminUser, pw)
+	if err != nil {
+		t.Fatalf("admin token: %v", err)
+	}
+	liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) // leftovers from a failed run
+	t.Cleanup(func() { liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) })
+	if _, err := ensureRealm(base, realm, pw, keycloakRealmJSON(realm, audience, 3000, keycloakAccessTokenLifespan, testAccounts())); err != nil {
+		t.Fatal(err)
+	}
+	issuer, tokenEndpoint := liveTokenEndpoint(t, base, realm)
+	reconciled := func(a realmAccounts) syncReport {
+		t.Helper()
+		rep, err := reconcileAccounts(base, realm, tok, audience, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	if rep := reconciled(accounts(true)); !reflect.DeepEqual(rep.created, []string{workerClientID("cloud")}) {
+		t.Fatalf("created %v, want cloud's account alone", rep.created)
+	}
+	subject := liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)["sub"]
+	locals := liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)["sub"]
+	if subject == nil || subject == locals {
+		t.Fatalf("the two workers' subjects are %v and %v, want one each", subject, locals)
+	}
+
+	if rep := reconciled(accounts(false)); len(rep.updated) != 1 {
+		t.Errorf("switching cloud off updated %v, want its account alone", rep.updated)
+	}
+	if claims, err := clientCredentialsClaims(tokenEndpoint, xynolog.KeyCredential{Issuer: issuer, ClientID: workerClientID("cloud"), PrivateKey: cloud.key.signer}); err == nil {
+		t.Fatalf("a locked account was given a token: %v", claims)
+	}
+	if rep := reconciled(accounts(false)); len(rep.created)+len(rep.updated) != 0 {
+		t.Errorf("the next start changed the realm again: created %v, updated %v", rep.created, rep.updated)
+	}
+	if now := liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)["sub"]; now != locals {
+		t.Errorf("local's subject is %v, and was %v", now, locals)
+	}
+
+	reconciled(accounts(true))
+	if now := liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)["sub"]; now != subject {
+		t.Errorf("on again, cloud's subject is %v, and was %v: the record would take it for another worker", now, subject)
+	}
+
+	theirs := testAccounts()
+	theirs.workers = append(theirs.workers, anotherMachineWorker(t, "cloud", true))
+	var taken notOurs
+	if _, err := reconcileAccounts(base, realm, tok, audience, theirs); !errors.As(err, &taken) {
+		t.Errorf("another machine's cloud was given this one's account (%v)", err)
+	}
+	liveWorkerClaims(t, issuer, tokenEndpoint, "cloud", cloud.key, audience)
+
+	if _, err := createUser(base, realm, tok, "ada@example.test", "a-password-for-ada", true); err != nil {
+		t.Fatal(err)
+	}
+	people, err := listRealmUsers(base, realm, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(people) != 1 || people[0].email != "ada@example.test" {
+		t.Errorf("the realm's people are %v, want Ada alone: its other accounts are services' and workers'", people)
 	}
 }
 

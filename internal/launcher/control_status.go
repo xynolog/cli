@@ -2,7 +2,7 @@ package launcher
 
 // control_status.go — what xynolog status reports, as the control API states
 // it: the same rows the report prints (readRow, issuerServerRow,
-// machineServedRow, browserRow), read once and stated as data.
+// workerRows, machineServedRow, browserRow), read once and stated as data.
 
 import (
 	"net/url"
@@ -14,10 +14,10 @@ import (
 
 // statusSnapshot: each knowledge base of views and of codespaces, and the
 // services they share.
-func statusSnapshot(ss *StackSet, answers *runtimeAnswers, views []stackView, cwd kbRoot, codespaces []*StackState) api.StatusSnapshotResult {
+func statusSnapshot(ss *StackSet, state workerState, answers *runtimeAnswers, views []stackView, cwd kbRoot, codespaces []*StackState) api.StatusSnapshotResult {
 	published := publishedKBs(ss)
 	tokens := LoadTokens()
-	out := api.StatusSnapshotResult{KnowledgeBases: []api.KnowledgeBaseStatus{}, Shared: sharedStatuses(views, ss, answers)}
+	out := api.StatusSnapshotResult{KnowledgeBases: []api.KnowledgeBaseStatus{}, Shared: sharedStatuses(views, ss, state, answers)}
 	for _, v := range views {
 		if v.st == nil && v.key == "" {
 			continue // no knowledge base: only the shared services are asked of
@@ -178,7 +178,7 @@ func sessionOf(key string, base *string, tokens map[string]xynolog.SignIn) *api.
 // sharedStatuses: the services the knowledge bases of views share, group by
 // group, each once, then each the machine serves for the knowledge bases that
 // name it. The Browser is reported and never counted.
-func sharedStatuses(views []stackView, ss *StackSet, answers *runtimeAnswers) []api.ServiceStatus {
+func sharedStatuses(views []stackView, ss *StackSet, state workerState, answers *runtimeAnswers) []api.ServiceStatus {
 	out := []api.ServiceStatus{}
 	for _, g := range serviceGroups {
 		if !g.shared() {
@@ -192,6 +192,15 @@ func sharedStatuses(views []stackView, ss *StackSet, answers *runtimeAnswers) []
 			case "identity":
 				r, serves := issuerServerRow(ss, answers, views)
 				out = append(out, serviceStatus(r, g.name, len(serves) > 0, serves))
+				continue
+			case "worker":
+				rows := workerRows(ss, state, answers, views)
+				if len(rows) == 0 {
+					out = append(out, serviceStatus(noWorkerRow(), g.name, false, nil))
+				}
+				for _, w := range rows {
+					out = append(out, serviceStatus(w.row, g.name, len(w.serves) > 0, w.serves))
+				}
 				continue
 			}
 			rows, unconfigured := sharedRowsOf(role, views, ss)
@@ -233,7 +242,7 @@ func groupOf(role string) api.ServiceGroup {
 // counted: whether its health is its knowledge base's; serves: the knowledge
 // bases a shared service serves.
 func serviceStatus(r statusRow, group api.ServiceGroup, counted bool, serves []string) api.ServiceStatus {
-	s := api.ServiceStatus{Role: api.ServiceRole(r.role), Group: group, Product: stated(r.product), Healthy: r.healthy, Counted: counted, Serves: listed(serves)}
+	s := api.ServiceStatus{Role: api.ServiceRole(r.role), Worker: stated(api.WorkerName(r.worker)), Group: group, Product: stated(r.product), Healthy: r.healthy, Counted: counted, Serves: listed(serves)}
 	if r.unconfigured {
 		s.State = "not-configured"
 		return s

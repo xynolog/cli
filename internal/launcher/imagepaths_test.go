@@ -106,7 +106,7 @@ func TestExactlyOneContainerMountsTheKB(t *testing.T) {
 		"gateway":   gatewayArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, "secret", "jwt", "v", xynologDescriptor("gateway").mem, 4000, nil, nil),
 		"archivist": archivistArgs("kb", kbRoot, "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("archivist").ports[0].port, "client-secret", "v", xynologDescriptor("archivist").mem, nil, nil),
 		"librarian": librarianArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("librarian").ports[0].port, "client-secret", "v", xynologDescriptor("librarian").mem, nil, nil, nil),
-		"worker":    workerArgs("/state/shared/worker.json", exposure{rt: "container", addr: "1.2.3.4"}, "client-key", "v", xynologDescriptor("worker").mem, nil, nil),
+		"worker":    workerArgs(localWorker, "/state/shared/worker-local.json", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("worker").ports[0].port, "client-key", "v", xynologDescriptor("worker").mem, nil, nil),
 		"smelter":   smelterArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("smelter").ports[0].port, "client-secret", "v", xynologDescriptor("smelter").mem, nil, nil, nil),
 		"weaver":    weaverArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("weaver").ports[0].port, "client-secret", "v", xynologDescriptor("weaver").mem, nil, nil),
 	}
@@ -192,7 +192,7 @@ func TestGatewayDocumentMountsOntoItsOwnPath(t *testing.T) {
 	}
 	for name, args := range map[string][]string{
 		"archivist": archivistArgs("kb", "/kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("archivist").ports[0].port, "client-secret", "v", xynologDescriptor("archivist").mem, nil, nil),
-		"worker":    workerArgs("/state/shared/worker.json", exposure{rt: "container", addr: "1.2.3.4"}, "client-key", "v", xynologDescriptor("worker").mem, nil, nil),
+		"worker":    workerArgs(localWorker, "/state/shared/worker-local.json", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("worker").ports[0].port, "client-key", "v", xynologDescriptor("worker").mem, nil, nil),
 		"smelter":   smelterArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("smelter").ports[0].port, "client-secret", "v", xynologDescriptor("smelter").mem, nil, nil, nil),
 		"weaver":    weaverArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("weaver").ports[0].port, "client-secret", "v", xynologDescriptor("weaver").mem, nil, nil),
 		"librarian": librarianArgs("kb", "/stage", exposure{rt: "container", addr: "1.2.3.4"}, xynologDescriptor("librarian").ports[0].port, "client-secret", "v", xynologDescriptor("librarian").mem, nil, nil, nil),

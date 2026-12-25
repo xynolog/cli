@@ -36,6 +36,7 @@ import (
 // accountUnnamed refuses the start.
 type serviceAccountFinding struct {
 	svc    string // the bare service name, e.g. "weaver"
+	worker string // the worker's name, for the service "worker"
 	cause  accountCause
 	reason string
 	fix    string // what an operator does about it; may be empty
@@ -61,8 +62,16 @@ const (
 	realmOpened                       // the launcher runs it, and this start has just brought its accounts up to date
 )
 
+// clientID: the client of the account the finding is of.
+func (f serviceAccountFinding) clientID() string {
+	if f.svc == "worker" {
+		return workerClientID(f.worker)
+	}
+	return serviceClientID(f.svc)
+}
+
 func (f serviceAccountFinding) String() string {
-	s := serviceClientID(f.svc) + ": " + f.reason
+	s := f.clientID() + ": " + f.reason
 	if f.fix != "" {
 		s += " — " + f.fix
 	}
@@ -82,8 +91,8 @@ var preflightNoRedirect = &http.Client{
 }
 
 // verifyServiceAccounts performs the client-credentials grant for every entry
-// in `secretClients`, and for the shared worker by an assertion signed with
-// its key, against `issuerBase`, and checks what comes back.
+// in `secretClients`, and for each worker that is on by an assertion signed
+// with its key, against `issuerBase`, and checks what comes back.
 //
 // `issuerBase` is the issuer the services sign in at, as their documents name
 // it (placement.issuer), and not where the launcher reaches its own Keycloak
@@ -113,22 +122,27 @@ func verifyServiceAccounts(issuerBase, audience string, accounts realmAccounts) 
 	// Two causes for a refusal, and the grant cannot tell them apart: Keycloak
 	// answers `invalid_client` for both. So the finding names both, and what to
 	// do about it depends on who runs the realm — see sayAccountRepairs.
-	check := func(svc string, claims map[string]any, err error, fix string) {
+	check := func(svc, worker string, claims map[string]any, err error, fix string) {
 		if err != nil {
-			findings = append(findings, serviceAccountFinding{svc: svc, cause: signInRefused, reason: err.Error(), fix: fix})
+			findings = append(findings, serviceAccountFinding{svc: svc, worker: worker, cause: signInRefused, reason: err.Error(), fix: fix})
 			return
 		}
 		if observedLifespan == 0 {
 			observedLifespan = tokenLifespan(claims)
 		}
-		findings = append(findings, checkServiceAccountClaims(svc, claims, audience)...)
+		for _, f := range checkServiceAccountClaims(svc, claims, audience) {
+			f.worker = worker
+			findings = append(findings, f)
+		}
 	}
 	for _, svc := range secretClients {
 		claims, err := clientCredentialsClaims(endpoint, xynolog.SecretCredential{Issuer: issuerBase, ClientID: serviceClientID(svc), ClientSecret: accounts.secrets[svc]})
-		check(svc, claims, err, "the realm has no such client, or its secret differs")
+		check(svc, "", claims, err, "the realm has no such client, or its secret differs")
 	}
-	claims, err := clientCredentialsClaims(endpoint, xynolog.KeyCredential{Issuer: issuerBase, ClientID: serviceClientID("worker"), PrivateKey: accounts.worker.signer})
-	check("worker", claims, err, "the realm has no such client, or it holds another key than the worker's")
+	for _, w := range accounts.on() {
+		claims, err := clientCredentialsClaims(endpoint, xynolog.KeyCredential{Issuer: issuerBase, ClientID: workerClientID(w.name), PrivateKey: w.key.signer})
+		check("worker", w.name, claims, err, "the realm has no such client, or it holds another key than the worker's")
+	}
 	return findings, observedLifespan
 }
 

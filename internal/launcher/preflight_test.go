@@ -95,7 +95,12 @@ var testWorkerKey = sync.OnceValue(func() workerKey {
 })
 
 func testAccounts() realmAccounts {
-	return realmAccounts{secrets: testSecrets(), worker: testWorkerKey()}
+	return realmAccounts{secrets: testSecrets(), workers: testWorkers()}
+}
+
+// testWorkers: this machine's `local`, on, with testWorkerKey.
+func testWorkers() []workerAccount {
+	return []workerAccount{{name: localWorker, key: testWorkerKey(), on: true}}
 }
 
 // assertedClient: the client a client assertion names, if it holds as an
@@ -263,7 +268,7 @@ func TestPreflightAsksEachAccountForItsOwnRoleAlone(t *testing.T) {
 		t.Run(c.why, func(t *testing.T) {
 			srv := stubIssuer(t, func(clientID string) (int, string) {
 				claims := healthyClaims(clientID)
-				if clientID == serviceClientID(c.svc) {
+				if clientID == map[string]string{"worker": workerClientID(localWorker), "weaver": serviceClientID("weaver")}[c.svc] {
 					claims["roles"] = c.roles
 				}
 				return 200, grantBody(claims)
@@ -324,11 +329,11 @@ func TestPreflightSignsInAsTheWorkerWithTheMachinesKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	findings, _ := verifyServiceAccounts(srv.URL, testAudience, realmAccounts{secrets: testSecrets(), worker: k})
+	findings, _ := verifyServiceAccounts(srv.URL, testAudience, realmAccounts{secrets: testSecrets(), workers: []workerAccount{{name: localWorker, key: k, on: true}}})
 	if len(findings) != 1 || findings[0].svc != "worker" {
 		t.Fatalf("want the worker's finding alone, got %v", findings)
 	}
-	if !strings.Contains(findings[0].String(), serviceClientID("worker")) || !strings.Contains(findings[0].fix, "another key") {
+	if !strings.Contains(findings[0].String(), workerClientID(localWorker)) || !strings.Contains(findings[0].fix, "another key") {
 		t.Errorf("the finding does not name the worker's client and the key it holds: %q", findings[0])
 	}
 }
@@ -858,7 +863,7 @@ func TestNoServiceAccountSecretIsEverPrinted(t *testing.T) {
 	for _, svc := range secretClients {
 		secrets[svc] = marker + "-" + svc
 	}
-	accounts := realmAccounts{secrets: secrets, worker: testWorkerKey()}
+	accounts := realmAccounts{secrets: secrets, workers: testWorkers()}
 
 	// A realm that refuses every grant: the maximal-findings case.
 	srv := stubIssuer(t, func(string) (int, string) {

@@ -1,27 +1,27 @@
 package launcher
 
-// workerdoc.go — the worker's configuration document: WorkerConfig in protocol/specs/,
-// the Go SDK's type generated from it. The launcher writes it for
-// the one shared worker from the knowledge bases on its list
-// (workerkbs.go), every address a literal (placement), keeps it with the
-// machine's containers' configs, and mounts it where the worker's image points
-// its `--config` flag, so the worker neither reads a knowledge base's
-// documents nor resolves or defaults anything. Secrets are never values in
-// it: a provider's key is a variable an Inference document names (`fromEnv`),
-// and the document names it.
+// workerdoc.go — a worker's configuration document: WorkerConfig in
+// protocol/specs/, the Go SDK's type generated from it. The launcher writes one
+// for each worker from the knowledge bases on its list (workerstate.go), every
+// address a literal (placement), keeps it with the machine's containers'
+// configs, and mounts it where the worker's image points its `--config` flag,
+// so a worker neither reads a knowledge base's documents nor resolves or
+// defaults anything. Secrets are never values in it: a provider's key is a
+// variable the document that states the provider names (`fromEnv`), and this
+// one names it.
 
 import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/xynolog/sdk/go/api"
 )
 
-// workerDocumentFile: the worker is configured by a document, not a copy of
-// the KB's. One name, staged and mounted.
-const workerDocumentFile = "worker.json"
+// workerDocumentFile: where the document of the worker name is written.
+func workerDocumentFile(name string) string { return "worker-" + name + ".json" }
 
 // workerDocumentTarget: where the worker reads that document — the path its
 // image passes to `--config`. TestConfigDocumentsAreWhereTheImagesLook holds
@@ -48,29 +48,29 @@ func jobFilter(job string) (filter api.JobFilter, err error) {
 }
 
 // providerAddress: where a provider's API is reached — the baseURL its entry
-// in the Inference document states. An Ollama that states none is the
-// machine's, at this start's address; an Anthropic that states none is
-// reached where the launcher itself reaches Anthropic (remoteProviderAddress).
-// Every other provider states one: the launcher keeps no vendor's address but
-// Anthropic's, and runs no server but Ollama's. ONE decider, for the worker's
-// engines and the Librarian actors'. who names the service in a refusal.
-func providerAddress(p placement, provider api.InferenceProvider, who string) (string, error) {
-	baseURL := p.st.Inference.Spec.Providers[provider].BaseURL
+// in the document from states. An Ollama that states none is the machine's, at
+// this start's address; an Anthropic that states none is reached where the
+// launcher itself reaches Anthropic (remoteProviderAddress). Every other
+// provider states one: the launcher keeps no vendor's address but Anthropic's,
+// and runs no server but Ollama's. ONE decider, for the workers' engines and
+// the Librarian actors'. who names the service in a refusal.
+func providerAddress(p placement, from engineSource, provider api.InferenceProvider, who string) (string, error) {
+	baseURL := from.providers[provider].BaseURL
 	switch {
 	case provider == api.InferenceProviderOllama:
 		return p.ollama(baseURL), nil
 	case baseURL != nil:
 		return *baseURL, nil
 	case provider == api.InferenceProviderAnthropic:
-		return saasBase(remoteProviderAddress(p.st, string(provider))), nil
+		return saasBase(remoteProviderAddress(from, provider)), nil
 	}
-	return "", planErr(p.st.Files.Inference, "spec.providers."+string(provider)+".baseURL", "is not stated: %s has no address to reach %s at", who, provider)
+	return "", planErr(from.document, from.at+"."+string(provider)+".baseURL", "is not stated: %s has no address to reach %s at", who, provider)
 }
 
 // providerKeyName: the variable holding a provider's key, as its entry in the
-// Inference document names it; none when it names none.
-func providerKeyName(p placement, provider api.InferenceProvider) *string {
-	if key := p.st.Inference.Spec.Providers[provider].ApiKey; key != nil {
+// document from names it; none when it names none.
+func providerKeyName(from engineSource, provider api.InferenceProvider) *string {
+	if key := from.providers[provider].ApiKey; key != nil {
 		return &key.FromEnv
 	}
 	return nil
@@ -82,29 +82,6 @@ func providerKeyName(p placement, provider api.InferenceProvider) *string {
 // unsaid, and which those are is the service's to know, not the launcher's.
 // TestModelCatalogueIsWhereTheImagesCarryIt holds this to the two Dockerfiles.
 const modelCatalogueTarget = "/usr/share/xynolog/model-catalogue.json"
-
-// workerSecrets: the variables the worker's document names, and so the ones
-// the worker is handed — the key of each provider an engine names: this
-// start's jobs' engines, and those of every other local knowledge base on the
-// list this start leaves (planWorkerServing). An added knowledge base is
-// offered a local one's engines, so it names none of its own.
-func workerSecrets(p placement) []string {
-	var names []string
-	add := func(name *string) {
-		if name != nil && !contains(names, *name) {
-			names = append(names, *name)
-		}
-	}
-	for _, j := range jobEngines(p.st.Inference.Spec.Engines) {
-		add(providerKeyName(p, j.engine.Provider))
-	}
-	for _, kb := range p.plan.Serving.others.Local {
-		for _, e := range kb.Engines {
-			add(e.ApiKeyEnv)
-		}
-	}
-	return names
-}
 
 // jobEnginesAt: where the Inference document at inference gives jobs an
 // engine, as the launcher names it for an operator to give one.
@@ -118,28 +95,19 @@ func errNoJobEngine(inference string) error {
 	return fmt.Errorf("no job has an engine: the worker has no job to do — give one an engine in %s", jobEnginesAt(inference))
 }
 
-// workerEngines: the engines the worker does its jobs with, projected from
-// the engines the Inference document gives jobs (jobEngines). Each is a
-// provider and a model, at one address, under one key, and takes every job
-// given it: they are in the order of the first job that needs each, and each
-// one's jobs in engineJobs' order. An Inference document that gives no job an
-// engine has none, and is refused: an entry's `engines` is never empty. A
-// start of such a document puts no entry on the worker's list (workerPlan,
-// flowWorker), and a worker asked for by name is refused before anything runs
-// (flowServices).
-func workerEngines(p placement) ([]api.WorkerEngineConfig, error) {
-	given := jobEngines(p.st.Inference.Spec.Engines)
-	if len(given) == 0 {
-		return nil, errNoJobEngine(p.st.Files.Inference)
-	}
+// workerEngines: the engines the worker d does its jobs with, as its document
+// states them. Each is a provider and a model, at one address, under one key,
+// and takes every job given it: they are in the order of the first job that
+// needs each, and each one's jobs in engineJobs' order.
+func workerEngines(p placement, d workerDefinition) ([]api.WorkerEngineConfig, error) {
 	var engines []api.WorkerEngineConfig
-	for _, j := range given {
+	for _, j := range d.jobs {
 		filter, err := jobFilter(j.job.name)
 		if err != nil {
 			return nil, err
 		}
-		engine := api.WorkerEngineConfig{Engine: *j.engine, ApiKeyEnv: providerKeyName(p, j.engine.Provider)}
-		if engine.BaseUrl, err = providerAddress(p, j.engine.Provider, "the worker"); err != nil {
+		engine := api.WorkerEngineConfig{Engine: *j.engine, ApiKeyEnv: providerKeyName(d.engineSource, j.engine.Provider)}
+		if engine.BaseUrl, err = providerAddress(p, d.engineSource, j.engine.Provider, "the worker "+d.name); err != nil {
 			return nil, err
 		}
 		at := 0
@@ -160,27 +128,35 @@ func sameEngine(a, b api.WorkerEngineConfig) bool {
 	return a.Engine == b.Engine && a.BaseUrl == b.BaseUrl && reflect.DeepEqual(a.ApiKeyEnv, b.ApiKeyEnv)
 }
 
-// workerEntry: the knowledge base at kbDomain's entry on the worker's list,
-// as this start places it: at the gateway and the issuer it places, signed in
-// at as the shared worker, and offered the engines its Inference
-// document gives jobs (workerEngines).
-func workerEntry(p placement, kbDomain string) (api.WorkerKnowledgeBaseConfig, error) {
-	engines, err := workerEngines(p)
-	if err != nil {
-		return api.WorkerKnowledgeBaseConfig{}, err
-	}
-	entry := api.WorkerKnowledgeBaseConfig{Domain: kbDomain, GatewayUrl: p.gatewayURL(), Engines: engines}
+// workerEntry: the knowledge base at kbDomain on the list of the worker d, as
+// this start places it: at the gateway and the issuer it places, signed in at
+// as d, and with the engines its own documents give d.
+func workerEntry(p placement, kbDomain string, d workerDefinition) (servedKB, error) {
+	entry := servedKB{Domain: kbDomain, GatewayUrl: p.gatewayURL()}
 	entry.Identity.Issuer = p.issuer()
-	entry.Identity.ClientId = serviceClientID("worker")
-	return entry, nil
+	entry.Identity.ClientId = workerClientID(d.name)
+	if d.byMachine {
+		return entry, nil
+	}
+	var err error
+	entry.Engines, err = workerEngines(p, d)
+	return entry, err
 }
 
-// workerDocument renders the document for the shared worker from the
-// entries its list serves (workerList.served), in their order, and the
-// machine's worker document, whose log level it carries.
-func workerDocument(entries []api.WorkerKnowledgeBaseConfig, pool workerPoolDocument) ([]byte, error) {
+// workerDocument renders the document of a worker that serves serving: each
+// local knowledge base, then each somebody else runs, in their order. provided
+// are the engines this machine's document gives the worker, which it offers
+// each knowledge base that gives it none of its own; the log level is that
+// document's too.
+func workerDocument(serving servingWorker, provided []api.WorkerEngineConfig, pool workerPoolDocument) ([]byte, error) {
 	var doc api.WorkerConfig
-	doc.KnowledgeBases = entries
+	for _, kb := range slices.Concat(serving.Local, serving.Elsewhere) {
+		engines := kb.Engines
+		if len(engines) == 0 {
+			engines = provided
+		}
+		doc.KnowledgeBases = append(doc.KnowledgeBases, api.WorkerKnowledgeBaseConfig{Domain: kb.Domain, GatewayUrl: kb.GatewayUrl, Identity: kb.Identity, Engines: engines})
+	}
 	doc.ModelCatalogue = modelCatalogueTarget
 	doc.Port = xynologDescriptor("worker").ports[0].port
 	doc.LogLevel = pool.spec.LogLevel

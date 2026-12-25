@@ -9,7 +9,7 @@ import "sort"
 func serviceSecrets(p placement) map[string][]string {
 	return map[string][]string{
 		"gateway": gatewaySecrets(p), "dispatcher": dispatcherSecrets(p), "archivist": nil,
-		"worker": workerSecrets(p), "smelter": smelterSecrets(p), "weaver": graphSecrets(p),
+		"worker": p.plan.Workers.secrets(), "smelter": smelterSecrets(p), "weaver": graphSecrets(p),
 		"librarian": librarianSecrets(p),
 	}
 }

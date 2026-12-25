@@ -308,6 +308,16 @@ func portBlockOf(root string) (block int) {
 	return block
 }
 
+// startedBefore: whether a start of the knowledge base at root has passed its
+// refusals here: the one that did first kept its port block.
+func startedBefore(root string) bool {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(loadRoots().Roots, func(e rootEntry) bool { return e.Path == abs && e.PortBlock != nil })
+}
+
 // keepPortBlock keeps block, the one this start planned on, on its knowledge
 // base's row — once the start's config held and before anything runs, under
 // the registry's lock, so two first starts cannot keep one block, and a start
@@ -663,6 +673,17 @@ func forgetRoot(u *UI, arg string) (forgotten, bool) {
 	}); err != nil {
 		u.Fail("Forgetting %s: %v", e.Path, err)
 		return forgotten{}, false
+	}
+	// No worker asks for a knowledge base that is no longer here. What was said
+	// of each there stays, for a start that brings it back.
+	if domain := domainOf(e.Did); domain != "" && !slices.ContainsFunc(reg.Roots, func(o rootEntry) bool { return o.Did == e.Did }) {
+		if _, err := changeWorkerState(func(s *workerState) error {
+			s.leave(domain)
+			return nil
+		}); err != nil {
+			u.Fail("Taking %s off the workers' lists: %v", e.Path, err)
+			return forgotten{}, false
+		}
 	}
 	f := forgotten{path: e.Path, directoryMissing: statErr != nil}
 	// Persistent stack state is keyed by identity, not by the registry: say

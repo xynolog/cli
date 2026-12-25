@@ -1,5 +1,5 @@
-docker stop xynolog-worker
-docker rm xynolog-worker
+docker stop xynolog-worker-local
+docker rm xynolog-worker-local
 docker stop xynolog-example.github.io-test-kb-weaver
 docker stop xynolog-example.github.io-test-kb-smelter
 docker stop xynolog-example.github.io-test-kb-dispatcher

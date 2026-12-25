@@ -10,9 +10,8 @@ import (
 
 // A refusal names the repair for what is wrong with the account, at this
 // issuer. A start that Keycloak's admin let in has just put right all it can,
-// so what is left takes somebody: a secret it cannot know, a key that is
-// another machine's, a token something else at the realm changes. One that the
-// admin refused needs the password. And at an issuer somebody else runs,
+// so what is left takes somebody: a secret it cannot know, or a client that
+// something else at the realm changes. One that the admin refused needs the password. And at an issuer somebody else runs,
 // `xynolog identity sync` reaches nothing, so naming it would send its operator
 // to a command that cannot help them.
 func TestARefusalNamesTheRepairForItsCauseAtThisIssuer(t *testing.T) {
@@ -27,7 +26,7 @@ func TestARefusalNamesTheRepairForItsCauseAtThisIssuer(t *testing.T) {
 	}
 	roleTooMany := func(clientID string) (int, string) {
 		claims := healthyClaims(clientID)
-		if clientID == serviceClientID("worker") {
+		if clientID == workerClientID(localWorker) {
 			claims["roles"] = []string{serviceRole, workerRole}
 		}
 		return http.StatusOK, grantBody(claims)
@@ -46,12 +45,12 @@ func TestARefusalNamesTheRepairForItsCauseAtThisIssuer(t *testing.T) {
 		{"a service's secret, at somebody else's issuer", refusing(serviceClientID("dispatcher")), realmElsewhere,
 			[]string{"xynolog-dispatcher", secret}, []string{sync, password, console}},
 
-		{"the worker's key, at a realm just brought up to date", refusing(serviceClientID("worker")), realmOpened,
-			[]string{"xynolog-worker-local", "another key", "another machine", sync, "xynolog start"}, []string{password, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
-		{"the worker's key, at a realm whose admin refused the start", refusing(serviceClientID("worker")), realmClosed,
+		{"the worker's key, at a realm just brought up to date", refusing(workerClientID(localWorker)), realmOpened,
+			[]string{"xynolog-worker-local", "has just given Keycloak the key", console}, []string{sync, password, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
+		{"the worker's key, at a realm whose admin refused the start", refusing(workerClientID(localWorker)), realmClosed,
 			[]string{"xynolog-worker-local", password, "xynolog start"}, []string{sync, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
-		{"the worker's key, at somebody else's issuer", refusing(serviceClientID("worker")), realmElsewhere,
-			[]string{"xynolog-worker-local", "signed-JWT", "xynolog worker key"}, []string{sync, password, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
+		{"the worker's key, at somebody else's issuer", refusing(workerClientID(localWorker)), realmElsewhere,
+			[]string{"xynolog-worker-local", "signed-JWT", "xynolog worker key --worker local"}, []string{sync, password, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
 
 		{"a role too many, at a realm just brought up to date", roleTooMany, realmOpened,
 			[]string{"xynolog-worker-local", serviceRole, "client scope", console}, []string{sync, password}},

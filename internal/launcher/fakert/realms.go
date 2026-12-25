@@ -101,8 +101,8 @@ func memberWith(list []map[string]any, name string, value any) (map[string]any, 
 
 // realmAdmin answers a request a Keycloak container's admin API was sent with
 // the admin's token, by the path below /admin/realms: a realm created or
-// deleted, a realm's clients listed, a client created, and a protocol mapper
-// created on a client or replaced. Any other is 404. Each write is logged
+// deleted, a realm's clients listed, a client created or changed, the account
+// it signs in as, and a protocol mapper created on a client or replaced. Any other is 404. Each write is logged
 // (adminRecord).
 func realmAdmin(container, method, below string, body io.Reader) (status int, answer any, err error) {
 	if os.Getenv("FAKERT_DIR") == "" {
@@ -166,6 +166,17 @@ func realmAdmin(container, method, below string, body io.Reader) (status int, an
 		return http.StatusNotFound, nil, nil
 	}
 	client, held := memberWith(clients, "id", rest[1])
+	switch {
+	case held && len(rest) == 2 && method == http.MethodPut:
+		// What is sent replaces what is held, member by member; a member that
+		// is not sent stays.
+		for name, value := range sent {
+			client[name] = value
+		}
+		return keep(http.StatusNoContent, fmt.Sprintf("PUT /admin/realms/%s/clients/%v", realm, client["clientId"]))
+	case held && len(rest) == 3 && rest[2] == "service-account-user" && method == http.MethodGet:
+		return http.StatusOK, map[string]any{"id": fmt.Sprintf("account-of-%v", rest[1])}, nil
+	}
 	if !held || len(rest) < 4 || rest[2] != "protocol-mappers" || rest[3] != "models" {
 		return http.StatusNotFound, nil, nil
 	}
@@ -216,14 +227,15 @@ func createRealm(container string, body io.Reader) (int, error) {
 
 // clientClaims: what the mappers on client, at realm, put into its access
 // token — each hardcoded claim, and its audiences beside Keycloak's own — and
-// whether the realm holds the client at all.
-func clientClaims(container, realm, client string) (claims map[string]any, held bool, err error) {
+// whether the realm lets the client sign in: it holds it, and nobody has
+// switched it off.
+func clientClaims(container, realm, client string) (claims map[string]any, admitted bool, err error) {
 	doc, err := heldRealm(container, realm)
 	if err != nil {
 		return nil, false, err
 	}
 	c, held := memberWith(members(doc, "clients"), "clientId", client)
-	if !held {
+	if !held || c["enabled"] == false {
 		return nil, false, nil
 	}
 	claims = map[string]any{"azp": client}

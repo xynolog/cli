@@ -49,7 +49,7 @@ func TestEachKnowledgeBaseHasARealmOfItsOwn(t *testing.T) {
 	issuers := map[string]string{}
 	for _, key := range []string{fixtureKB(t).key(), rootKey(kbDid("did:web:owner.github.io:other-kb"), "")} {
 		st := fixtureStack(t, "anthropic")
-		plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), key, 0)
+		plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), key, 0, localDefinition(st))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +205,7 @@ func TestEachAccountCarriesItsOwnRoleAlone(t *testing.T) {
 	var doc struct {
 		Clients []map[string]any `json:"clients"`
 	}
-	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", 3000, keycloakAccessTokenLifespan, realmAccounts{worker: testWorkerKey()}), &doc); err != nil {
+	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", 3000, keycloakAccessTokenLifespan, realmAccounts{workers: testWorkers()}), &doc); err != nil {
 		t.Fatal(err)
 	}
 	service := map[string]any{"roles": `["xynolog-service"]`, "kind": "agent"}

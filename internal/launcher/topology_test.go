@@ -114,7 +114,7 @@ func TestNoAddressTravelsInAnEnvironment(t *testing.T) {
 	const addr = "192.168.64.1"
 	builders := map[string][]string{
 		"gateway":    gatewayArgs("kb", "/stage", exposure{rt: "docker", addr: addr}, "secret", "jwt", "latest", xynologDescriptor("gateway").mem, 4000, nil, nil),
-		"worker":     workerArgs("/state/shared/worker.json", exposure{rt: "docker", addr: addr}, "key", "latest", xynologDescriptor("worker").mem, nil, nil),
+		"worker":     workerArgs(localWorker, "/state/shared/worker-local.json", exposure{rt: "docker", addr: addr}, xynologDescriptor("worker").ports[0].port, "key", "latest", xynologDescriptor("worker").mem, nil, nil),
 		"smelter":    smelterArgs("kb", "/stage", exposure{rt: "docker", addr: addr}, xynologDescriptor("smelter").ports[0].port, "secret", "latest", xynologDescriptor("smelter").mem, nil, nil, []string{"--env", vectorsTokenVar + "=token"}),
 		"weaver":     weaverArgs("kb", "/stage", exposure{rt: "docker", addr: addr}, xynologDescriptor("weaver").ports[0].port, "secret", "latest", xynologDescriptor("weaver").mem, nil, nil),
 		"archivist":  archivistArgs("kb", "/kb", "/stage", exposure{rt: "docker", addr: addr}, xynologDescriptor("archivist").ports[0].port, "secret", "latest", xynologDescriptor("archivist").mem, nil, nil),

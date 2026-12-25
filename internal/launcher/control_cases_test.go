@@ -71,6 +71,17 @@ func validationServer(t *testing.T) (*controlServer, *lockedBuffer) {
 				return api.IdentityUseraddResult{Email: "person@example.com", Identity: "did:web:example.com:users:1", Created: true}, nil
 			case "identity.users.list":
 				return api.IdentityUsersListResult{Users: []api.IdentityUser{}}, nil
+			case "identity.workers.list", "identity.workers.revoke":
+				return api.IdentityWorkersListResult{Workers: []api.IdentityWorker{}}, nil
+			case "identity.workers.grant":
+				return api.IdentityWorkersGrantResult{Worker: api.IdentityWorker{Name: "alice", Identity: "did:web:example.com:agents:1", Enabled: true},
+					Created: true, Did: kbDid("did:web:example.com"), Gateway: "https://example.com", ClientId: "xynolog-worker-alice"}, nil
+			case "workers.list", "workers.remove":
+				return api.WorkersListResult{Workers: []api.MachineWorker{}}, nil
+			case "workers.add", "workers.give", "workers.withdraw":
+				return api.MachineWorker{Name: "cloud", DefinedBy: api.MachineWorkerDefinedByMachine, KnowledgeBases: []api.WorkerKnowledgeBase{}}, nil
+			case "stack.stop":
+				return api.StackStopResult{DryRun: true}, nil
 			case "runtimes.status":
 				return api.RuntimesStatusResult{Runtimes: []api.RuntimeState{}}, nil
 			default:

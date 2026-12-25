@@ -55,7 +55,7 @@ func TestStartCreatesTheRealmLive(t *testing.T) {
 	if len(findings) > 0 {
 		t.Fatalf("the created realm does not admit the services: %v", findings)
 	}
-	liveWorkerClaims(t, issuer, tokenEndpoint, localWorkerLabel, testWorkerKey(), audience)
+	liveWorkerClaims(t, issuer, tokenEndpoint, localWorker, testWorkerKey(), audience)
 	if lifespan != keycloakAccessTokenLifespan {
 		t.Fatalf("the created realm mints tokens that live %ds, want %ds", lifespan, keycloakAccessTokenLifespan)
 	}

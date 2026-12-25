@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,7 +103,7 @@ func TestDryRunLaunchOrderFollowsTheDeclaredStartOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := rootKey(ident.didWeb(), fixtureRoot)
-	roleOf := maps.Clone(sharedRoleByContainer)
+	roleOf := map[string]string{}
 	for _, d := range serviceDescriptors {
 		if d.name != "" {
 			roleOf[d.containerName(key)] = d.role
@@ -128,6 +127,9 @@ func TestDryRunLaunchOrderFollowsTheDeclaredStartOrder(t *testing.T) {
 			name, _, _ := strings.Cut(rest, " ")
 			role, known := roleOf[name]
 			if !known {
+				role = sharedRoleOf(name)
+			}
+			if role == "" {
 				t.Errorf("%s launches %s, which belongs to no role", golden, name)
 				continue
 			}

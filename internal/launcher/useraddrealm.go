@@ -85,7 +85,7 @@ func resolveRealmAdmin(u *UI, root string, did api.KbDid) (realmAdmin, bool) {
 	if !ok {
 		return realmAdmin{}, false
 	}
-	plan, err := derivePlan(st, issuer, vectors, rootKey(did, root), portBlockOf(root))
+	plan, err := derivePlan(st, issuer, vectors, rootKey(did, root), portBlockOf(root), nil)
 	if err != nil {
 		u.Fail("%v", err)
 		return realmAdmin{}, false

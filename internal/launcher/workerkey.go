@@ -1,14 +1,13 @@
 package launcher
 
-// workerkey.go — the key the shared worker proves itself with.
+// workerkey.go — the keys the machine's workers prove themselves with.
 //
-// One RSA key, shared, not one per root: the worker serves every
-// knowledge base the launcher runs here, and each one's realm registers the
-// key's public half on one client, serviceClientID("worker"). The private half never
-// leaves the machine: it reaches the worker's container as
-// XYNOLOG_OIDC_CLIENT_KEY, and the worker signs each sign-in with it (RFC 7523,
-// the SDK's KeyCredential). No secret is sent, and none is kept for the worker
-// in a root.
+// One RSA key for each worker, not one per root: a worker serves any number of
+// knowledge bases, and each one's realm registers the key's public half on one
+// client, workerClientID(name). The private half never leaves the machine: it
+// reaches that worker's container as XYNOLOG_OIDC_CLIENT_KEY, and the worker
+// signs each sign-in with it (RFC 7523, the SDK's KeyCredential). No secret is
+// sent, and none is kept for a worker in a root.
 
 import (
 	"crypto/rand"
@@ -21,11 +20,16 @@ import (
 	xynolog "github.com/xynolog/sdk/go"
 )
 
-// custodyWorkerKey: the custody name of the shared worker key, an RSA
+// custodyWorkerKey: the custody name of the key of the worker name, an RSA
 // private key, PKCS#8 PEM.
-const custodyWorkerKey = "worker-key"
+func custodyWorkerKey(name string) string {
+	if name == localWorker {
+		return "worker-key"
+	}
+	return "worker-key-" + name
+}
 
-// workerKeyBits: the worker key's size. RS256 signs with it.
+// workerKeyBits: a worker's key's size. RS256 signs with it.
 const workerKeyBits = 2048
 
 // sharedStateDir: what the launcher keeps for this machine rather than for
@@ -54,7 +58,7 @@ func registeredKeyOf(pub *rsa.PublicKey) (registeredKey, error) {
 	return registeredKey{public: base64.StdEncoding.EncodeToString(der), thumbprint: xynolog.JWKThumbprint(pub)}, nil
 }
 
-// workerKey: the shared worker key as the launcher hands it on — what the
+// workerKey: a worker's key as the launcher hands it on — what the
 // realm's client holds of it, its private half for the worker's container, and
 // the key itself for the preflight to sign with. A plan holds placeholders and
 // no key.
@@ -81,59 +85,67 @@ func workerKeyOf(key *rsa.PrivateKey) (workerKey, error) {
 	}, nil
 }
 
-// loadOrCreateWorkerKey: the shared worker key, from the shared store
-// (sharedCustody), generated and kept there on its first use.
-func loadOrCreateWorkerKey(u *UI) (workerKey, bool) {
+// keptWorkerKey: the key of the worker name, from the shared store
+// (sharedCustody); the zero key when none is kept there.
+func keptWorkerKey(u *UI, name string) (workerKey, bool) {
 	if sharedStateDir() == "" {
-		u.Fail("No home directory resolvable, so there is nowhere to keep the worker's key.")
-		return workerKey{}, false
+		return workerKey{}, true
 	}
-	store := sharedCustody()
-	kept, ok := store.get(u, custodyWorkerKey)
-	if !ok {
-		return workerKey{}, false
+	store, held := sharedCustody(), custodyWorkerKey(name)
+	kept, ok := store.get(u, held)
+	if !ok || kept == "" {
+		return workerKey{}, ok
 	}
-	if kept != "" {
-		key, err := xynolog.ParsePrivateKeyPEM(kept)
-		if err != nil {
-			u.Fail("The worker's key at %s cannot be read: %v", store.where(custodyWorkerKey), err)
-			return workerKey{}, false
-		}
-		k, err := workerKeyOf(key)
-		if err != nil {
-			u.Fail("The worker's key at %s: %v", store.where(custodyWorkerKey), err)
-			return workerKey{}, false
-		}
-		return k, true
-	}
-	key, err := rsa.GenerateKey(rand.Reader, workerKeyBits)
+	key, err := xynolog.ParsePrivateKeyPEM(kept)
 	if err != nil {
-		u.Fail("Generating the worker's key: %v", err)
+		u.Fail("The key of the worker %s at %s cannot be read: %v", name, store.where(held), err)
 		return workerKey{}, false
 	}
 	k, err := workerKeyOf(key)
 	if err != nil {
-		u.Fail("Generating the worker's key: %v", err)
+		u.Fail("The key of the worker %s at %s: %v", name, store.where(held), err)
 		return workerKey{}, false
 	}
-	if !store.put(u, custodyWorkerKey, k.private) {
-		return workerKey{}, false
-	}
-	u.Log("Worker key: %s", u.Dim("generated and kept ("+k.thumbprint+")"))
 	return k, true
 }
 
-// workerClient: the realm client of the worker admitted under label — this
-// machine's own (localWorkerLabel), or one a grant admitted. It proves itself
-// with a signed assertion (client-jwt) the realm checks with the key's public
-// half: no secret. The realm names the key by its thumbprint, which each
-// assertion's header names too: Keycloak refuses an assertion naming a key the
-// client does not.
-func workerClient(label string, k registeredKey, audience string) map[string]any {
-	return accountClient(workerClientID(label), "Xynolog worker "+label, map[string]any{
+// loadOrCreateWorkerKey: the key of the worker name, generated and kept on its
+// first use.
+func loadOrCreateWorkerKey(u *UI, name string) (workerKey, bool) {
+	if sharedStateDir() == "" {
+		u.Fail("No home directory resolvable, so there is nowhere to keep a worker's key.")
+		return workerKey{}, false
+	}
+	if k, ok := keptWorkerKey(u, name); !ok || k.thumbprint != "" {
+		return k, ok
+	}
+	key, err := rsa.GenerateKey(rand.Reader, workerKeyBits)
+	if err != nil {
+		u.Fail("Generating the key of the worker %s: %v", name, err)
+		return workerKey{}, false
+	}
+	k, err := workerKeyOf(key)
+	if err != nil {
+		u.Fail("Generating the key of the worker %s: %v", name, err)
+		return workerKey{}, false
+	}
+	if !sharedCustody().put(u, custodyWorkerKey(name), k.private) {
+		return workerKey{}, false
+	}
+	u.Log("Key of the worker %s: %s", name, u.Dim("generated and kept ("+k.thumbprint+")"))
+	return k, true
+}
+
+// workerClient: the realm client of the worker name, whoever runs it. It
+// proves itself with a signed assertion (client-jwt) the realm checks with the
+// key's public half: no secret. The realm names the key by its thumbprint,
+// which each assertion's header names too: Keycloak refuses an assertion
+// naming a key the client does not.
+func workerClient(name string, k registeredKey, audience string) map[string]any {
+	return accountClient(workerClientID(name), "Xynolog worker "+name, map[string]any{
 		"clientAuthenticatorType": clientJWT,
 		"attributes":              workerKeyAttributes(k),
-	}, audience, workerClaims(label))
+	}, audience, workerClaims(name))
 }
 
 // clientJWT: Keycloak's authenticator for a client that proves itself with an

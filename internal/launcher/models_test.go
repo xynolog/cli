@@ -71,7 +71,7 @@ func TestEngineModelsAreSortedAndDeduped(t *testing.T) {
 	// this stack performs inference with, whoever serves them — each under the
 	// provider its engine names.
 	st.Inference.Spec.Engines.Jobs.Yield = &api.Engine{Provider: api.InferenceProviderAnthropic, Model: "claude-sonnet-4-5"}
-	got := engineModels(st)
+	got := engineModels(usedEngines(st, localDefinition(st)))
 	want := []servedModel{
 		{Model: "claude-sonnet-4-5", Provider: "anthropic"},
 		{Model: "gemma4:26b", Provider: "ollama"},

@@ -26,8 +26,8 @@ func isConfigConsumer(svc string) bool { return contains(stackServices, svc) }
 
 // serviceNeedsAddr: does this role's start use the host address? Every stack
 // service's does (the addresses its document states), and so do the roles the
-// launcher reaches or configures through it: the worker, whose document
-// states where it reaches each knowledge base, the identity store and the broker
+// launcher reaches or configures through it: the workers, whose documents
+// state where each reaches its knowledge bases, the identity store and the broker
 // it waits on from a container's side, the Ollama it probes from one (owned
 // by inference or embedding), the identity provider whose KC_DB_URL names the
 // PostgreSQL, the collector whose document names Jaeger, and Prometheus, whose

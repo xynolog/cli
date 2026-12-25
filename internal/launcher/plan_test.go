@@ -24,6 +24,18 @@ import (
 	"github.com/xynolog/cli/internal/launcher/stack"
 )
 
+// aloneWorkers: the workers' part of a start of st when nothing else is on any
+// worker's list: its own, `local`, when a job has an engine.
+func aloneWorkers(st *stack.Stack) workersPlan {
+	w := workersPlan{domain: exampleDomain, on: localDefinition(st), keyNames: map[string][]namedKey{}}
+	for _, d := range w.on {
+		w.runs = append(w.runs, d.name)
+		w.needs = append(w.needs, workerPortNeed(d.name, xynologDescriptor("worker").ports[0].port))
+		w.keyNames[d.name] = w.keysNamed(d.name, servingWorker{})
+	}
+	return w
+}
+
 // mustPlan derives st's plan as a start does: its worker, when it runs one,
 // run as the catalog's worker document says.
 func mustPlan(t *testing.T, st *stack.Stack) *launchPlan {
@@ -34,13 +46,12 @@ func mustPlan(t *testing.T, st *stack.Stack) *launchPlan {
 // mustPlanWith: mustPlan, on the issuer's document a test changed.
 func mustPlanWith(t *testing.T, st *stack.Stack, issuer *issuerDocument) *launchPlan {
 	t.Helper()
-	plan, err := derivePlan(st, issuer, vectorStoreFor(t, st), fixtureKB(t).key(), 0)
+	plan, err := derivePlan(st, issuer, vectorStoreFor(t, st), fixtureKB(t).key(), 0, localDefinition(st))
 	if err != nil {
 		t.Fatalf("derivePlan: %v", err)
 	}
-	if plan.runs("worker") {
-		plan.runWorkerAs(catalogWorkerPoolDocument)
-	}
+	plan.Workers = aloneWorkers(st)
+	plan.runWorkerAs(catalogWorkerPoolDocument)
 	return plan
 }
 
@@ -55,7 +66,7 @@ func mustRefuse(t *testing.T, st *stack.Stack, want ...string) {
 // mustRefuseWith: mustRefuse, on the issuer's document a test changed.
 func mustRefuseWith(t *testing.T, st *stack.Stack, issuer *issuerDocument, want ...string) {
 	t.Helper()
-	plan, err := derivePlan(st, issuer, vectorStoreFor(t, st), fixtureKB(t).key(), 0)
+	plan, err := derivePlan(st, issuer, vectorStoreFor(t, st), fixtureKB(t).key(), 0, localDefinition(st))
 	if err == nil {
 		t.Fatalf("derivePlan accepted documents the stack cannot run: %+v", plan.Roles)
 	}
@@ -300,7 +311,7 @@ func TestAnExternalGraphsUriThatNamesNowhereToDialIsRefused(t *testing.T) {
 			st := fixtureStack(t, "anthropic")
 			asSomebodyElses(st, nil, "graph")
 			st.KnowledgeIndex.Spec.Graph.External.Uri = uri
-			_, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 0)
+			_, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 0, localDefinition(st))
 			if err == nil {
 				t.Fatal("derivePlan accepted a graph it cannot dial")
 			}
@@ -609,7 +620,7 @@ func TestPlanRunsAWorkerOnlyWhenAJobHasAnEngine(t *testing.T) {
 	} {
 		st := fixtureStack(t, "anthropic")
 		c.engines(&st.Inference.Spec.Engines)
-		plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 0)
+		plan, err := derivePlan(st, issuerFor(t, st), vectorStoreFor(t, st), fixtureKB(t).key(), 0, localDefinition(st))
 		if err != nil {
 			t.Fatalf("%s: %v", c.why, err)
 		}
@@ -654,13 +665,16 @@ func TestAStackClaimsNoPortOfTheWorkers(t *testing.T) {
 	}
 }
 
-// `start --service worker` claims the worker's own port: the launcher's fiat,
-// which the descriptor carries and the plan does not.
-func TestServicePortNeedsOfTheWorkerAreItsDescriptors(t *testing.T) {
+// A start of workers claims the port of each one it runs, and no other's: one
+// of `cloud` alone leaves `local`'s to the `local` that runs on it.
+func TestAStartOfWorkersClaimsTheirPortsAlone(t *testing.T) {
 	plan := mustPlan(t, fixtureStack(t, "anthropic"))
-	got := servicePortNeeds("worker", plan, browserDocument{}, exposure{})
-	if want := stackPortNeeds("worker"); !slices.Equal(got, want) {
-		t.Errorf("--service worker claims %v, want %v", got, want)
+	if got := portNumbers(servicePortNeeds("worker", plan, browserDocument{}, exposure{})); !slices.Equal(got, []int{24100}) {
+		t.Errorf("a start of local claims %v, want its 24100", got)
+	}
+	plan.Workers.needs = []portNeed{workerPortNeed("cloud", 24106)}
+	if got := portNumbers(servicePortNeeds("worker", plan, browserDocument{}, exposure{})); !slices.Equal(got, []int{24106}) {
+		t.Errorf("a start of cloud claims %v, want its 24106", got)
 	}
 }
 
@@ -690,7 +704,13 @@ func TestStopFallbackVerifiesEveryFiatPortClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	swept := []string{rootKey(api.KbDid{}, "/kb/one"), rootKey(api.KbDid{}, "/kb/three")}
-	verified := fiatPorts(swept, true)
+	var kept workerState
+	kept.serve(localWorker, servedAt("a.example:kb", "http://a", "id", "m"))
+	kept.serve("cloud", servedAt("a.example:kb", "http://a", "id", ""))
+	verified := fiatPorts(swept, true, &kept)
+	if !slices.Contains(verified, kept.port("cloud")) {
+		t.Errorf("the worker cloud's %d is never verified released: %v", kept.port("cloud"), verified)
+	}
 	// The documents set these roles' ports and may bind them to somebody
 	// else's service, and a stop with no record reads no document.
 	configOwned := []string{"gateway", "graph", "vectors", "identity-store", "identity"}
@@ -711,7 +731,7 @@ func TestStopFallbackVerifiesEveryFiatPortClaim(t *testing.T) {
 		t.Errorf("a stop with no record verifies %d, on port block 1, which a knowledge base it did not sweep keeps", blockOne)
 	}
 	worker := xynologDescriptor("worker").ports[0].port
-	if slices.Contains(fiatPorts(swept, false), worker) {
+	if slices.Contains(fiatPorts(swept, false, nil), worker) {
 		t.Errorf("a stop that left the shared containers verifies the worker's %d", worker)
 	}
 }
@@ -735,7 +755,7 @@ func TestEachOllamaIsWhereItsOwnDocumentSays(t *testing.T) {
 		if rp := p.plan.Roles["embedding"]; rp.Presence != presenceExternal || rp.Address != "ollama.example.org" || rp.Port != 11500 || rp.SharesOllamaWith != "" {
 			t.Errorf("the embedding is not somebody else's at its endpoint: %+v", rp)
 		}
-		if at, err := providerAddress(p, ollama, "the worker"); err != nil || at != p.ollama(nil) {
+		if at, err := providerAddress(p, inferenceSource(st), ollama, "the worker"); err != nil || at != p.ollama(nil) {
 			t.Errorf("the worker reaches its models at %q (%v), and the plan runs them on the shared Ollama, %s", at, err, p.ollama(nil))
 		}
 		lines := p.placedLines()
@@ -759,7 +779,7 @@ func TestEachOllamaIsWhereItsOwnDocumentSays(t *testing.T) {
 		if rp := p.plan.Roles["embedding"]; rp.Presence != presenceHostPreferred || rp.SharesOllamaWith != "" || rp.Image == "" {
 			t.Errorf("the embedding does not run the shared Ollama itself: %+v", rp)
 		}
-		if at, err := providerAddress(p, ollama, "the worker"); err != nil || at != somewhere {
+		if at, err := providerAddress(p, inferenceSource(st), ollama, "the worker"); err != nil || at != somewhere {
 			t.Errorf("the worker reaches its models at %q (%v), not at the stated %s", at, err, somewhere)
 		}
 		lines := p.placedLines()

@@ -1,9 +1,9 @@
-container stop xynolog-worker
-container rm xynolog-worker
-podman stop xynolog-worker
-podman rm xynolog-worker
-docker stop xynolog-worker
-docker rm xynolog-worker
+container stop xynolog-worker-local
+container rm xynolog-worker-local
+podman stop xynolog-worker-local
+podman rm xynolog-worker-local
+docker stop xynolog-worker-local
+docker rm xynolog-worker-local
 container stop xynolog-example.github.io-test-kb-weaver
 container stop xynolog-example.github.io-test-kb-smelter
 container stop xynolog-example.github.io-test-kb-dispatcher
@@ -136,9 +136,9 @@ podman stop xynolog-qdrant
 podman rm xynolog-qdrant
 docker stop xynolog-qdrant
 docker rm xynolog-qdrant
-lsof -nP -iTCP:24100 -sTCP:LISTEN
 lsof -nP -iTCP:4318 -sTCP:LISTEN
 lsof -nP -iTCP:24110 -sTCP:LISTEN
 lsof -nP -iTCP:9090 -sTCP:LISTEN
 lsof -nP -iTCP:16686 -sTCP:LISTEN
 lsof -nP -iTCP:14318 -sTCP:LISTEN
+lsof -nP -iTCP:24100 -sTCP:LISTEN

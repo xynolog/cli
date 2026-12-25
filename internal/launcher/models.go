@@ -174,7 +174,7 @@ func ollamaBase(endpoint string) string {
 	if i := strings.Index(endpoint, "/api/"); i > 0 {
 		return endpoint[:i]
 	}
-	return "http://localhost:11434"
+	return localOllama
 }
 
 // --- pulling ---
@@ -348,7 +348,7 @@ func fetchAnthropicModels(base, key string) (map[string]remoteModelMeta, bool) {
 func anthropicBase(endpoint string) string {
 	rest, ok := strings.CutPrefix(endpoint, "tcp:")
 	if !ok {
-		return "https://api.anthropic.com"
+		return anthropicAPI
 	}
 	if host, cut := strings.CutSuffix(rest, ":443"); cut {
 		return "https://" + host

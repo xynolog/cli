@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -175,6 +176,83 @@ func TestMarshalWritesADocumentThatReadsBack(t *testing.T) {
 				t.Errorf("what Marshal wrote reads back otherwise:\n%s", text)
 			}
 		})
+	}
+}
+
+// AddItem and RemoveItem change the one list they name: a worker added and
+// taken out again leaves the document as it was, a person's comments where they
+// wrote them, and one of two taken out leaves the other whole. What is not
+// there to take out, and a document with no spec, are refused.
+func TestAddItemAndRemoveItemChangeOneListAndKeepComments(t *testing.T) {
+	const written = `# the workers of this laptop
+apiVersion: xynolog.org/v1alpha1
+kind: WorkerPool
+metadata:
+  name: workers
+spec:
+  worker:
+    image: ghcr.io/xynolog/xynolog-worker:1.0.0
+    resources:
+      limits:
+        memory: 2G # what the largest PDF needs
+  logLevel: info
+`
+	kb, err := Load(fixtureCopy(t), "anthropic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := func(name string) api.WorkerPoolSpecWorkersItem {
+		inference := kb.Inference.Spec
+		return api.WorkerPoolSpecWorkersItem{Name: api.WorkerName(name), Providers: inference.Providers, Jobs: api.JobEngines{Yield: inference.Engines.Jobs.Yield}}
+	}
+	names := func(text []byte) []string {
+		t.Helper()
+		pool, err := Parse[api.WorkerPool]("workers", "WorkerPool", text)
+		if err != nil {
+			t.Fatalf("what was written is refused: %v\n%s", err, text)
+		}
+		var names []string
+		if pool.Spec.Workers != nil {
+			for _, w := range *pool.Spec.Workers {
+				names = append(names, string(w.Name))
+			}
+		}
+		return names
+	}
+	edited := func(text []byte, err error) []byte {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, comment := range []string{"# the workers of this laptop\n", "memory: 2G # what the largest PDF needs\n"} {
+			if !strings.Contains(string(text), comment) {
+				t.Errorf("the edit lost %q:\n%s", comment, text)
+			}
+		}
+		return text
+	}
+
+	one := edited(AddItem([]byte(written), "workers", worker("cloud")))
+	two := edited(AddItem(one, "workers", worker("night")))
+	if got := names(two); !slices.Equal(got, []string{"cloud", "night"}) {
+		t.Errorf("the workers read back as %v:\n%s", got, two)
+	}
+	left := edited(RemoveItem(two, "workers", "cloud"))
+	if got := names(left); !slices.Equal(got, []string{"night"}) {
+		t.Errorf("without cloud, the workers read back as %v:\n%s", got, left)
+	}
+	if none := edited(RemoveItem(left, "workers", "night")); string(none) != written {
+		t.Errorf("with every worker taken out, the document is not as it was:\n%s", none)
+	}
+
+	if _, err := RemoveItem(two, "workers", "nobody"); err == nil {
+		t.Error("taking out a worker that is not there is not refused")
+	}
+	if _, err := RemoveItem([]byte(written), "workers", "cloud"); err == nil {
+		t.Error("taking a worker out of a document with none is not refused")
+	}
+	if _, err := AddItem([]byte("kind: WorkerPool\n"), "workers", worker("cloud")); err == nil {
+		t.Error("adding to a document with no spec is not refused")
 	}
 }
 

@@ -27,7 +27,7 @@ const defaultConfigName = "ollama-gemma"
 // refused and names why.
 func parseStart(args []string) (opts startOptions, usage bool, errMsg string) {
 	opts = startOptions{configName: defaultConfigName, observe: true, platform: platformLocal}
-	service, group := "", ""
+	service, group, worker := "", "", ""
 
 	// needVal reports a missing value rather than printing it — the whole
 	// point here is that every refusal is a value a test can read.
@@ -67,6 +67,13 @@ func parseStart(args []string) (opts startOptions, usage bool, errMsg string) {
 				return opts, false, missing
 			}
 			group = v
+			i++
+		case "--worker":
+			v, ok := needVal(i)
+			if !ok {
+				return opts, false, missing
+			}
+			worker = v
 			i++
 		case "--root":
 			v, ok := needVal(i)
@@ -164,6 +171,8 @@ func parseStart(args []string) (opts startOptions, usage bool, errMsg string) {
 			return opts, false, "--service does not apply to --runtime codespace (the codespace's own launcher runs its services)."
 		case group != "":
 			return opts, false, "--group does not apply to --runtime codespace (the codespace's own launcher runs its services)."
+		case worker != "":
+			return opts, false, "--worker does not apply to --runtime codespace (the codespace's own launcher runs its workers)."
 		case opts.configSet:
 			return opts, false, "--config does not apply to --runtime codespace (the codespace runs its committed config)."
 		case opts.noObserveSet:
@@ -182,6 +191,12 @@ func parseStart(args []string) (opts startOptions, usage bool, errMsg string) {
 	}
 
 	switch {
+	case worker != "":
+		if service != "" || group != "" {
+			return opts, false, "--worker and --service or --group are contradictory: start one worker, one service, or one group."
+		}
+		opts.worker.name = worker
+		opts.starts = []groupMember{{role: "worker"}}
 	case group != "":
 		g, known := groupNamed(group)
 		switch {

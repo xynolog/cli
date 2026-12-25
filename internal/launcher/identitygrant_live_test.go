@@ -69,7 +69,7 @@ func TestWorkerGrantLive(t *testing.T) {
 	// 1. A grant makes a client Keycloak admits the worker's assertion at, and
 	//    the token it mints is the shape the gateway and the dispatcher demand.
 	first := key()
-	rep, err := grantWorker(base, realm, "admin", pw, audience, label, first.registeredKey)
+	rep, err := grantWorker(base, realm, tok, audience, label, first.registeredKey)
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestWorkerGrantLive(t *testing.T) {
 
 	// 2. The same key again changes nothing, Keycloak's listing of the key
 	//    included.
-	rep, err = grantWorker(base, realm, "admin", pw, audience, label, first.registeredKey)
+	rep, err = grantWorker(base, realm, tok, audience, label, first.registeredKey)
 	if err != nil {
 		t.Fatalf("second grant: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestWorkerGrantLive(t *testing.T) {
 	//    old key is refused, the new one admitted, and the account is the one
 	//    it was.
 	second := key()
-	rep, err = grantWorker(base, realm, "admin", pw, audience, label, second.registeredKey)
+	rep, err = grantWorker(base, realm, tok, audience, label, second.registeredKey)
 	if err != nil {
 		t.Fatalf("grant of a new key: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestWorkerGrantLive(t *testing.T) {
 	}
 
 	// 4. A revoke refuses the next sign-in.
-	revoked, _, err := revokeWorker(base, realm, "admin", pw, label)
+	revoked, err := revokeWorker(base, realm, tok, label)
 	if err != nil || !revoked {
 		t.Fatalf("revoke: revoked=%v, %v", revoked, err)
 	}

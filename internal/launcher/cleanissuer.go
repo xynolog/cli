@@ -32,7 +32,7 @@ func issuerForClean(u *UI) (stop func(), ok bool) {
 	if server.ExternalDBPassword != "" {
 		vars = []string{server.ExternalDBPassword}
 	}
-	userEnv, ok := resolveUserEnv(u, vars, false, workerServing{}, nil)
+	userEnv, ok := resolveUserEnv(u, vars, false, workersPlan{}, nil)
 	if !ok {
 		return nil, false
 	}
