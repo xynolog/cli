@@ -19,21 +19,30 @@ import (
 
 // realmFile: where FAKERT_DIR keeps the realm a Keycloak container holds,
 // one file per realm, which outlives the container as a realm outlives
-// Keycloak in its database.
-func realmFile(container, realm string) string {
-	return filepath.Join(os.Getenv("FAKERT_DIR"), "realm-"+container+"-"+realm+".json")
+// Keycloak in its database. A request names the realm, so a name that leads
+// out of FAKERT_DIR is refused.
+func realmFile(container, realm string) (string, error) {
+	name := "realm-" + container + "-" + realm + ".json"
+	if !filepath.IsLocal(name) {
+		return "", fmt.Errorf("%q names no realm", realm)
+	}
+	return filepath.Join(os.Getenv("FAKERT_DIR"), name), nil
 }
 
 // realmHeld: whether a Keycloak container holds realm, as its admin API
 // created it.
 func realmHeld(container, realm string) bool {
-	_, err := os.Stat(realmFile(container, realm))
+	_, err := heldRealm(container, realm)
 	return err == nil
 }
 
 // heldRealm: the realm document a Keycloak container holds.
 func heldRealm(container, realm string) (map[string]any, error) {
-	b, err := os.ReadFile(realmFile(container, realm))
+	file, err := realmFile(container, realm)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("%s holds no realm %s: %w", container, realm, err)
 	}
@@ -62,7 +71,11 @@ func keepRealm(container, realm string, doc map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(realmFile(container, realm), b, 0o644)
+	file, err := realmFile(container, realm)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, b, 0o644)
 }
 
 // members: the objects in the list doc holds as name.
@@ -128,7 +141,11 @@ func realmAdmin(container, method, below string, body io.Reader) (status int, an
 		if err := adminRecord(container, "DELETE /admin/realms "+realm); err != nil {
 			return 0, nil, err
 		}
-		return http.StatusNoContent, nil, os.Remove(realmFile(container, realm))
+		file, err := realmFile(container, realm)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, os.Remove(file)
 	}
 	if len(rest) == 0 || rest[0] != "clients" {
 		return http.StatusNotFound, nil, nil
