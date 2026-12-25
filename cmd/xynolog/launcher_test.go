@@ -5194,6 +5194,41 @@ func TestStopDryRun(t *testing.T) {
 	}
 }
 
+// A worker gives the jobs it holds back to the dispatcher when it is told to
+// stop, so a stop of the last stack stops every worker while that stack still
+// runs. What the stack itself needs stops after it. A dry run says the same
+// order.
+func TestStopStopsEveryWorkerBeforeTheStackItTakesJobsFrom(t *testing.T) {
+	s := newScenario(t, "container")
+	s.extraEnv = append(s.extraEnv, "ANTHROPIC_API_KEY=test-key")
+	mustRun(t, s, "worker", "add", "cloud", "--inference", "anthropic", "--model", "claude-haiku-4-5")
+	mustRun(t, s, "worker", "kb", "add", "--worker", "cloud")
+	mustRun(t, s, "start")
+	const kb = "fid-xynolog-example.github.io-test-kb-"
+	for _, args := range [][]string{{"stop", "--dry-run"}, {"stop"}} {
+		said, argv := mustRun(t, s, args...)
+		ran, last := said+argv, -1
+		for _, name := range []string{"xynolog-worker-cloud", "xynolog-worker-local", kb + "dispatcher", kb + "archivist", kb + "gateway", "xynolog-keycloak"} {
+			at := strings.Index(ran, "container stop "+name+"\n")
+			if at <= last {
+				t.Fatalf("%v: %s is not stopped after what goes before it:\n%s", args, name, ran)
+			}
+			last = at
+		}
+	}
+}
+
+// A stop kept to a runtime the stack does not run under leaves that stack
+// running, and so leaves the workers that do its jobs.
+func TestStopUnderAnotherRuntimeLeavesTheWorkers(t *testing.T) {
+	s := newScenario(t, "container", "docker")
+	mustRun(t, s, "start")
+	for _, args := range [][]string{{"stop", "--runtime", "docker", "--dry-run"}, {"stop", "--runtime", "docker"}} {
+		said, argv := mustRun(t, s, args...)
+		mustNotContain(t, strings.Join(args, " "), said+argv, "xynolog-worker")
+	}
+}
+
 // --- status ---
 
 // serveHealth binds 200-answering listeners on the given fixed ports (also

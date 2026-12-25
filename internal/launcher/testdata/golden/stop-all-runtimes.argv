@@ -1,3 +1,9 @@
+container stop xynolog-worker-local
+container rm xynolog-worker-local
+podman stop xynolog-worker-local
+podman rm xynolog-worker-local
+docker stop xynolog-worker-local
+docker rm xynolog-worker-local
 container stop xynolog-example.github.io-test-kb-weaver
 container stop xynolog-example.github.io-test-kb-smelter
 container stop xynolog-example.github.io-test-kb-dispatcher
@@ -82,12 +88,6 @@ docker rm xynolog-example.github.io-test-kb-nats
 container list -a --format json
 podman ps -a --filter label=org.xynolog.run=example.github.io-test-kb --format {{.Names}}
 docker ps -a --filter label=org.xynolog.run=example.github.io-test-kb --format {{.Names}}
-container stop xynolog-worker-local
-container rm xynolog-worker-local
-podman stop xynolog-worker-local
-podman rm xynolog-worker-local
-docker stop xynolog-worker-local
-docker rm xynolog-worker-local
 container stop xynolog-keycloak
 container rm xynolog-keycloak
 podman stop xynolog-keycloak

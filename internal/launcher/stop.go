@@ -144,11 +144,11 @@ func sharedSwept(name string, ss *StackSet, blind bool) bool {
 	return name == sharedContainer("browser") || ss.Shared[name] != nil || blind
 }
 
-// sharedServices: every container the machine's roles run in, in machineRoles'
-// order, a role's workers by name. blind: see workersOf.
-func sharedServices(ss *StackSet, blind *workerState) []string {
+// sharedServices: every container the machine's roles run in, in their order,
+// the workers by name. blind: see workersOf.
+func sharedServices(roles []string, ss *StackSet, blind *workerState) []string {
 	var names []string
-	for _, role := range machineRoles {
+	for _, role := range roles {
 		names = append(names, containersServing(ss, role, blind)...)
 	}
 	return names
@@ -179,12 +179,12 @@ func workersOf(ss *StackSet, blind *workerState) []string {
 	return names
 }
 
-// stopSharedServices stops the machine's containers under each of runtimes. A
-// bare stop stops everything, so it ends with these; a stop of one service
-// leaves them. blind: see workersOf.
-func stopSharedServices(u *UI, runtimes []string, ss *StackSet, blind *workerState) sharedStopped {
+// stopSharedServices stops the machine's containers of roles, in their order,
+// under each of runtimes. A bare stop stops everything, so it stops every one
+// of machineRoles; a stop of one service leaves them. blind: see workersOf.
+func stopSharedServices(u *UI, roles, runtimes []string, ss *StackSet, blind *workerState) sharedStopped {
 	var out sharedStopped
-	for _, name := range sharedServices(ss, blind) {
+	for _, name := range sharedServices(roles, ss, blind) {
 		rec := ss.Shared[name]
 		if sharedSwept(name, ss, blind != nil) && stopSharedService(u, runtimes, name, ss) {
 			u.Ok("%s stopped", sharedNoun(name))
@@ -198,8 +198,8 @@ func stopSharedServices(u *UI, runtimes []string, ss *StackSet, blind *workerSta
 }
 
 // printSharedServicesStop prints what stopSharedServices would run.
-func printSharedServicesStop(runtimes []string, ss *StackSet, blind *workerState) {
-	for _, name := range sharedServices(ss, blind) {
+func printSharedServicesStop(roles, runtimes []string, ss *StackSet, blind *workerState) {
+	for _, name := range sharedServices(roles, ss, blind) {
 		if sharedSwept(name, ss, blind != nil) {
 			printSharedStop(runtimes, name, ss)
 		}
@@ -355,10 +355,10 @@ func stopCodespaceAndShared(u *UI, st *StackState, service string, del, dryRun b
 	runtimes := installedRuntimes()
 	ss := LoadStackSet()
 	if dryRun {
-		printSharedServicesStop(runtimes, ss, nil)
+		printSharedServicesStop(machineRoles, runtimes, ss, nil)
 		return 0
 	}
-	stopSharedServices(u, runtimes, ss, nil)
+	stopSharedServices(u, machineRoles, runtimes, ss, nil)
 	return 0
 }
 
@@ -706,7 +706,20 @@ func Stop(u *UI, args []string) int {
 		snapKey = scope.keys[0]
 	}
 
-	sharedToo := roles == nil && last
+	// Whether the shared containers go too: with the last stack, unless its
+	// record is under a runtime this stop does not sweep, where it goes on
+	// running. Those that need the stack go before it, the rest after.
+	sharedToo := roles == nil && last && (st == nil || useState)
+	var beforeStack, afterStack []string
+	if sharedToo {
+		for _, role := range machineRoles {
+			if needsStack(role) {
+				beforeStack = append(beforeStack, role)
+			} else {
+				afterStack = append(afterStack, role)
+			}
+		}
+	}
 	staged := scope.staged()
 
 	if dryRun {
@@ -727,6 +740,10 @@ func Stop(u *UI, args []string) int {
 			for _, name := range containersServing(ss, m.role, blind) {
 				printSharedStop(installedRuntimes(), name, ss)
 			}
+		}
+		printSharedServicesStop(beforeStack, slices.Concat(runtimes, strayRuntimes), ss, blind)
+		if sharedToo {
+			fmt.Println("# stop the stack's own:")
 		}
 		for _, rt := range runtimes {
 			for _, c := range targets {
@@ -767,7 +784,7 @@ func Stop(u *UI, args []string) int {
 				fmt.Println("# remove the run dirs runs left: " + keyRunDirPattern(key))
 			}
 			if sharedToo {
-				printSharedServicesStop(slices.Concat(runtimes, strayRuntimes), ss, blind)
+				printSharedServicesStop(afterStack, slices.Concat(runtimes, strayRuntimes), ss, blind)
 			} else {
 				fmt.Println("# the shared containers left running: another knowledge base's stack is recorded")
 			}
@@ -789,6 +806,8 @@ func Stop(u *UI, args []string) int {
 			}
 		}
 	}
+
+	shared := stopSharedServices(u, beforeStack, slices.Concat(runtimes, strayRuntimes), ss, blind)
 
 	// stop-then-rm: the containers run without --rm, so a stopped one keeps its
 	// name (the next `run --name` would fail with "already exists"); rm makes
@@ -914,11 +933,11 @@ func Stop(u *UI, args []string) int {
 		forgetStack(StackKey(scope.st))
 	}
 
-	// The shared containers go with the last knowledge base's stack, wherever this
-	// stop swept.
-	var shared sharedStopped
+	// The rest of the shared containers go after the last knowledge base's stack,
+	// wherever this stop swept.
 	if sharedToo {
-		shared = stopSharedServices(u, slices.Concat(runtimes, strayRuntimes), ss, blind)
+		rest := stopSharedServices(u, afterStack, slices.Concat(runtimes, strayRuntimes), ss, blind)
+		shared = sharedStopped{any: shared.any || rest.any, ports: slices.Concat(shared.ports, rest.ports)}
 	} else {
 		u.Log("The shared containers stay up %s", u.Dim("(another knowledge base's stack is recorded)"))
 	}
