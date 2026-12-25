@@ -3,6 +3,8 @@ package launcher
 import (
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // The two knowledge bases sampleReadout holds, by their DIDs. A DID may hold
@@ -110,7 +112,7 @@ func TestStatusPrintsEachKnowledgeBasesOwnNumbers(t *testing.T) {
 		{"dispatcher", sampleReadout, other, ""},
 		{"gateway", sampleReadout, other, ""},
 	} {
-		got, _ := captureOutput(t, func() { printInFlight(u, c.role, c.readout, c.kb) })
+		got, _ := harness.CaptureOutput(t, func() { printInFlight(u, c.role, c.readout, c.kb) })
 		if got != c.want {
 			t.Errorf("%s of %s: printed %q, want %q", c.role, c.kb, got, c.want)
 		}

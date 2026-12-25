@@ -1,11 +1,11 @@
 package launcher
 
 import (
-	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
 // The refusal must name the repair that applies to THIS issuer.
@@ -55,12 +55,14 @@ func TestPreflightIdentityNamesTheRepairForThisIssuer(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := captureStderr(t, func() {
+			var passed bool
+			_, got := harness.CaptureOutput(t, func() {
 				x := &liveExec{u: NewUI(true)}
-				if x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed) {
-					t.Fatal("a realm missing a service client passed the preflight")
-				}
+				passed = x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed)
 			})
+			if passed {
+				t.Fatal("a realm missing a service client passed the preflight")
+			}
 			for _, s := range tc.want {
 				if !strings.Contains(got, s) {
 					t.Errorf("refusal does not name %q:\n%s", s, got)
@@ -110,12 +112,14 @@ func TestPreflightIdentityNamesTheRepairForARoleLessWorker(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := captureStderr(t, func() {
+			var passed bool
+			_, got := harness.CaptureOutput(t, func() {
 				x := &liveExec{u: NewUI(true)}
-				if x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed) {
-					t.Fatal("a realm whose worker cannot claim passed the preflight")
-				}
+				passed = x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed)
 			})
+			if passed {
+				t.Fatal("a realm whose worker cannot claim passed the preflight")
+			}
 			for _, s := range tc.want {
 				if !strings.Contains(got, s) {
 					t.Errorf("refusal does not name %q:\n%s", s, got)
@@ -163,12 +167,14 @@ func TestPreflightIdentityNamesTheRepairForARefusedWorkerKey(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := captureStderr(t, func() {
+			var passed bool
+			_, got := harness.CaptureOutput(t, func() {
 				x := &liveExec{u: NewUI(true)}
-				if x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed) {
-					t.Fatal("a realm refusing the worker's key passed the preflight")
-				}
+				passed = x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed)
 			})
+			if passed {
+				t.Fatal("a realm refusing the worker's key passed the preflight")
+			}
 			for _, s := range tc.want {
 				if !strings.Contains(got, s) {
 					t.Errorf("refusal does not name %q:\n%s", s, got)
@@ -181,25 +187,4 @@ func TestPreflightIdentityNamesTheRepairForARefusedWorkerKey(t *testing.T) {
 			}
 		})
 	}
-}
-
-// captureStderr: the refusal is written to stderr rather than returned, so the
-// only way to assert on it is to read it.
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = old }()
-
-	fn()
-	_ = w.Close()
-	b, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	return string(b)
 }

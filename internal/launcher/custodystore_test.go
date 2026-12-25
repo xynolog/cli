@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,28 +82,6 @@ func namesCustody(e ast.Expr) bool {
 	return found
 }
 
-// captureOutput: what fn wrote to stdout and to stderr.
-func captureOutput(t *testing.T, fn func()) (stdout, stderr string) {
-	t.Helper()
-	stderr = captureStderr(t, func() {
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatalf("pipe: %v", err)
-		}
-		old := os.Stdout
-		os.Stdout = w
-		defer func() { os.Stdout = old }()
-		fn()
-		_ = w.Close()
-		b, err := io.ReadAll(r)
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		stdout = string(b)
-	})
-	return stdout, stderr
-}
-
 // custodyStoreContract: what every backend does, files and 1Password alike. A
 // value put is got back; a name never put reads as nothing kept; names lists
 // what is kept; remove removes. And every operation is shown on the terminal
@@ -126,38 +103,38 @@ func custodyStoreContract(t *testing.T, s custodyStore) {
 	}
 
 	var ok bool
-	stdout, stderr := captureOutput(t, func() { ok = s.put(u, "neo4j-password", value) })
+	stdout, stderr := harness.CaptureOutput(t, func() { ok = s.put(u, "neo4j-password", value) })
 	if !ok {
 		t.Fatalf("put failed:\n%s", stderr)
 	}
 	shows("put", stdout+stderr, "secrets: write neo4j-password", s.b.where("neo4j-password"))
 
 	var got string
-	stdout, stderr = captureOutput(t, func() { got, ok = s.get(u, "neo4j-password") })
+	stdout, stderr = harness.CaptureOutput(t, func() { got, ok = s.get(u, "neo4j-password") })
 	if !ok || got != value {
 		t.Errorf("get after put = (%q, %v), want the value put", got, ok)
 	}
 	shows("get", stdout+stderr, "secrets: read neo4j-password")
 
-	stdout, stderr = captureOutput(t, func() { got, ok = s.get(u, "postgres-password") })
+	stdout, stderr = harness.CaptureOutput(t, func() { got, ok = s.get(u, "postgres-password") })
 	if !ok || got != "" {
 		t.Errorf("get of a name never put = (%q, %v), want nothing kept", got, ok)
 	}
 	shows("get of an absent name", stdout+stderr, "secrets: read postgres-password")
 
 	var names []string
-	stdout, stderr = captureOutput(t, func() { names, ok = s.names(u) })
+	stdout, stderr = harness.CaptureOutput(t, func() { names, ok = s.names(u) })
 	if !ok || !slices.Equal(names, []string{"neo4j-password"}) {
 		t.Errorf("names = (%v, %v), want [neo4j-password]", names, ok)
 	}
 	shows("names", stdout+stderr, "secrets: list")
 
-	stdout, stderr = captureOutput(t, func() { ok = s.remove(u, "neo4j-password") })
+	stdout, stderr = harness.CaptureOutput(t, func() { ok = s.remove(u, "neo4j-password") })
 	if !ok {
 		t.Errorf("remove failed:\n%s", stderr)
 	}
 	shows("remove", stdout+stderr, "secrets: delete neo4j-password")
-	captureOutput(t, func() { got, ok = s.get(u, "neo4j-password") })
+	harness.CaptureOutput(t, func() { got, ok = s.get(u, "neo4j-password") })
 	if !ok || got != "" {
 		t.Errorf("get after remove = (%q, %v), want nothing kept", got, ok)
 	}
@@ -207,7 +184,7 @@ func TestOnePasswordCustodyStoreKeepsOneItemPerRoot(t *testing.T) {
 	withFakeOp(t)
 	u := NewUI(false)
 	s := custodyStore{&opBackend{vault: "Xynolog", title: opItemTitle("kb.example")}}
-	captureOutput(t, func() {
+	harness.CaptureOutput(t, func() {
 		for _, name := range []string{"jwt-secret", "neo4j-password", "postgres-password"} {
 			if !s.put(u, name, "value-of-"+name) {
 				t.Fatalf("put %s failed", name)
@@ -239,7 +216,7 @@ func TestOnePasswordCustodyStoreRefusesWhenOnePasswordDoesNotAnswer(t *testing.T
 	u := NewUI(false)
 	s := custodyStore{&opBackend{vault: "Xynolog", title: opItemTitle("kb.example")}}
 	var ok bool
-	_, stderr := captureOutput(t, func() { _, ok = s.get(u, "jwt-secret") })
+	_, stderr := harness.CaptureOutput(t, func() { _, ok = s.get(u, "jwt-secret") })
 	if ok {
 		t.Error("a store that did not answer read as one holding nothing")
 	}
@@ -251,7 +228,7 @@ func TestOnePasswordCustodyStoreRefusesAMissingVault(t *testing.T) {
 	u := NewUI(false)
 	s := custodyStore{&opBackend{vault: "Xynolog", title: opItemTitle("kb.example")}}
 	var ok bool
-	_, stderr := captureOutput(t, func() { ok = s.put(u, "jwt-secret", "v") })
+	_, stderr := harness.CaptureOutput(t, func() { ok = s.put(u, "jwt-secret", "v") })
 	if ok {
 		t.Error("a write to a vault that does not exist succeeded")
 	}
