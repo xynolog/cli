@@ -218,7 +218,8 @@ xynolog stop
   the state home, kind `WorkerPool` (`protocol/specs/src/stack/WorkerPool.json`),
   naming its image, its memory and its log level, written and read as the
   Browser's is (`xynolog-worker` at the images release, 2G, info) by the first start that
-  runs a worker. A KB's repository holds none: its Inference document's
+  runs a worker. A start warns when it names an older images release than the
+  launcher's. A KB's repository holds none: its Inference document's
   `spec.engines.jobs` says which jobs a worker does, and with which engines.
 - **One worker serves a list of KBs** (`xynolog-worker`). A
   KB's start puts it on the list when one of its jobs has an engine, as that
