@@ -1135,7 +1135,7 @@ func weaverArgs(key string, stage string, e exposure, port int, clientSecret, im
 // catalog's port inside its container, whichever host port publishes it.
 func browserArgs(e exposure, doc browserDocument, img string) []string {
 	a := []string{"run", "-d", "--name", sharedContainer("browser"), // no --rm: see providedRunArgs
-		"--memory", doc.spec.Resources.Limits.Memory}
+		"--memory", string(doc.spec.Resources.Limits.Memory)}
 	a = append(a, e.publish("--publish", "browser", doc.spec.Port, xynologDescriptor("browser").defaultPort)...)
 	// The Browser's KB-discovery view: a read-only DIRECTORY mount (Apple
 	// container cannot single-file mount), which the Browser image's server

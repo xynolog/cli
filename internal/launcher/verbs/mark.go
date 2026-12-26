@@ -42,6 +42,7 @@ Options:
   --delete <id>         Delete an annotation instead (needs --resource)
   --resource <id>       The resource to annotate, or the one a deleted annotation
                         is on (bare)
+  --instrument <name>   What you do this with (repeatable; default: xynolog)
   --json                Raw JSON reply
   --repo <owner/name>   Target a codespace stack
   --root <path>         Target the stack of the knowledge base at path
@@ -52,6 +53,8 @@ Options:
 
 ` + idsNote + `
   ` + markIDs + `
+
+` + instrumentNote + `
 
 Requires a session:  xynolog login
 Annotation by the stack: xynolog mark --delegate --help
@@ -177,7 +180,7 @@ func Mark(args []string) int {
 	asJSON, wantLocal := false, false
 	rootFlag := ""
 	delegate := false
-	var positional []string
+	var positional, instruments []string
 	// given: what the job flags gave, by the name of the parameter each gives.
 	given := map[string]any{}
 	// The flags that belong to one form of mark only, as they were typed, so
@@ -240,6 +243,11 @@ options:
 			deleteID, ok = val()
 		case "--resource":
 			ok = idValue(u, "resource", val, &resourceID)
+		case "--instrument":
+			var value string
+			if value, ok = val(); ok {
+				ok = instrumentNamed(u, value, &instruments)
+			}
 		case "--repo":
 			repo, ok = val()
 		case "--start":
@@ -282,6 +290,9 @@ options:
 		if len(handOnly) > 0 {
 			u.Fail("%s says where or what to annotate by hand; with --delegate the stack decides both.", handOnly[0])
 			return 1
+		}
+		if len(instruments) > 0 {
+			return instrumentDelegated(u)
 		}
 		if resourceID == "" {
 			u.Fail("--delegate needs the resource to annotate.")
@@ -363,7 +374,7 @@ options:
 	}
 
 	if deleteID != "" {
-		if err := c.Mark.Delete(c.Context(), rid, did); err != nil {
+		if err := c.Mark.Delete(c.Context(), rid, did, madeWith(instruments)); err != nil {
 			return busFail(u, "mark --delete", c.Refusal(err))
 		}
 		u.Ok("Deleted annotation %s", deleteID)
@@ -476,7 +487,7 @@ options:
 		request.Body = &body
 	}
 
-	created, err := c.Mark.Annotation(c.Context(), request)
+	created, err := c.Mark.Annotation(c.Context(), request, madeWith(instruments))
 	if err != nil {
 		return busFail(u, "mark", c.Refusal(err))
 	}

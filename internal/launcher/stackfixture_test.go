@@ -136,17 +136,17 @@ func TestTheFixtureStackNamesTheDescriptorsImages(t *testing.T) {
 		image, memory      string
 		wantImage, wantMem string
 	}{
-		{"the gateway", string(kb.Spec.Gateway.Image), kb.Spec.Gateway.Resources.Limits.Memory, xynologImage("gateway", "latest"), xynologDescriptor("gateway").mem},
-		{"the dispatcher", string(kb.Spec.Dispatcher.Image), kb.Spec.Dispatcher.Resources.Limits.Memory, xynologImage("dispatcher", "latest"), xynologDescriptor("dispatcher").mem},
-		{"the archivist", string(kb.Spec.Archivist.Image), kb.Spec.Archivist.Resources.Limits.Memory, xynologImage("archivist", "latest"), xynologDescriptor("archivist").mem},
-		{"the librarian", string(index.Spec.Librarian.Image), index.Spec.Librarian.Resources.Limits.Memory, xynologImage("librarian", "latest"), xynologDescriptor("librarian").mem},
-		{"the smelter", string(index.Spec.Smelter.Image), index.Spec.Smelter.Resources.Limits.Memory, xynologImage("smelter", "latest"), xynologDescriptor("smelter").mem},
-		{"the weaver", string(index.Spec.Weaver.Image), index.Spec.Weaver.Resources.Limits.Memory, xynologImage("weaver", "latest"), xynologDescriptor("weaver").mem},
-		{"the broker", string(*kb.Spec.Messaging.Image), kb.Spec.Messaging.Resources.Limits.Memory, descriptorFor("messaging", "jetstream").image, descriptorFor("messaging", "jetstream").mem},
-		{"the graph store", string(*index.Spec.Graph.Image), index.Spec.Graph.Resources.Limits.Memory, descriptorFor("graph", "neo4j").image, descriptorFor("graph", "neo4j").mem},
-		{"the vector store", string(vectors.spec.Image), vectors.spec.Resources.Limits.Memory, descriptorFor("vectors", "qdrant").image, descriptorFor("vectors", "qdrant").mem},
-		{"the issuer", string(issuer.spec.Image), issuer.spec.Resources.Limits.Memory, descriptorFor("identity", "keycloak").image, descriptorFor("identity", "keycloak").mem},
-		{"the issuer's database", string(*issuer.spec.Database.Image), issuer.spec.Database.Resources.Limits.Memory, descriptorFor("identity-store", "postgres").image, descriptorFor("identity-store", "postgres").mem},
+		{"the gateway", string(kb.Spec.Gateway.Image), string(kb.Spec.Gateway.Resources.Limits.Memory), xynologImage("gateway", "latest"), xynologDescriptor("gateway").mem},
+		{"the dispatcher", string(kb.Spec.Dispatcher.Image), string(kb.Spec.Dispatcher.Resources.Limits.Memory), xynologImage("dispatcher", "latest"), xynologDescriptor("dispatcher").mem},
+		{"the archivist", string(kb.Spec.Archivist.Image), string(kb.Spec.Archivist.Resources.Limits.Memory), xynologImage("archivist", "latest"), xynologDescriptor("archivist").mem},
+		{"the librarian", string(index.Spec.Librarian.Image), string(index.Spec.Librarian.Resources.Limits.Memory), xynologImage("librarian", "latest"), xynologDescriptor("librarian").mem},
+		{"the smelter", string(index.Spec.Smelter.Image), string(index.Spec.Smelter.Resources.Limits.Memory), xynologImage("smelter", "latest"), xynologDescriptor("smelter").mem},
+		{"the weaver", string(index.Spec.Weaver.Image), string(index.Spec.Weaver.Resources.Limits.Memory), xynologImage("weaver", "latest"), xynologDescriptor("weaver").mem},
+		{"the broker", string(*kb.Spec.Messaging.Image), string(kb.Spec.Messaging.Resources.Limits.Memory), descriptorFor("messaging", "jetstream").image, descriptorFor("messaging", "jetstream").mem},
+		{"the graph store", string(*index.Spec.Graph.Image), string(index.Spec.Graph.Resources.Limits.Memory), descriptorFor("graph", "neo4j").image, descriptorFor("graph", "neo4j").mem},
+		{"the vector store", string(vectors.spec.Image), string(vectors.spec.Resources.Limits.Memory), descriptorFor("vectors", "qdrant").image, descriptorFor("vectors", "qdrant").mem},
+		{"the issuer", string(issuer.spec.Image), string(issuer.spec.Resources.Limits.Memory), descriptorFor("identity", "keycloak").image, descriptorFor("identity", "keycloak").mem},
+		{"the issuer's database", string(*issuer.spec.Database.Image), string(issuer.spec.Database.Resources.Limits.Memory), descriptorFor("identity-store", "postgres").image, descriptorFor("identity-store", "postgres").mem},
 	} {
 		if c.image != c.wantImage {
 			t.Errorf("the fixture runs %s from %s, and the launcher's is %s", c.what, c.image, c.wantImage)

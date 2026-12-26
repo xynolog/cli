@@ -58,7 +58,7 @@ const gigabytesForEachPdf = 2
 // limits: a container's resources, with the ceiling its catalog entry gives
 // it.
 func limits(mem string) api.Resources {
-	return api.Resources{Limits: api.ResourcesLimits{Memory: mem}}
+	return api.Resources{Limits: api.ResourcesLimits{Memory: api.MemoryLimit(mem)}}
 }
 
 // initKnowledgeBase: the fixed name of the KnowledgeBase document `xynolog
@@ -110,7 +110,7 @@ func generateStack(p genParams, name string) (map[string][]byte, error) {
 	index.Spec.Librarian.Gather.SettleTimeoutMs = initBounds.settleTimeoutMs
 	index.Spec.Librarian.Search.SemanticFloor = initBounds.semanticFloor
 	index.Spec.Smelter.Image, index.Spec.Smelter.Resources = service("smelter")
-	index.Spec.Smelter.PdfsAtOnce = max(1, int(memCeilingGB(index.Spec.Smelter.Resources.Limits.Memory))/gigabytesForEachPdf)
+	index.Spec.Smelter.PdfsAtOnce = max(1, int(memCeilingGB(string(index.Spec.Smelter.Resources.Limits.Memory)))/gigabytesForEachPdf)
 	index.Spec.Weaver.Image, index.Spec.Weaver.Resources = service("weaver")
 
 	var inference api.Inference

@@ -101,77 +101,93 @@ func progressNotifier(ctx context.Context, call mcpCall) func(said string) {
 	}
 }
 
-// callersJob is the status of the job jobID, when the person signed in to
-// the call's knowledge base asked for it. A job that is another person's, or
-// that the queue no longer keeps, is unknown: a server answering a job id it
-// was not given reveals nothing about it.
-func callersJob(ctx context.Context, call mcpCall, jobID api.JobId) (api.JobStatusResponse, error) {
-	status, err := call.client().Job.Status(ctx, jobID)
+// callersJob is the job jobID as the queue holds it, one of api.Job's
+// members, when the person signed in to the call's knowledge base asked for
+// it. A job that is another person's, or that the queue no longer keeps, is
+// unknown: a server answering a job id it was not given reveals nothing
+// about it.
+func callersJob(ctx context.Context, call mcpCall, jobID api.JobId) (any, error) {
+	job, err := call.client().Job.Status(ctx, jobID)
 	var failed *xynolog.BusRequestError
 	if errors.As(err, &failed) && failed.Code == api.BusRequestErrorCodeNotFound {
-		return status, unknownJob(jobID)
+		return nil, unknownJob(jobID)
 	}
 	if err != nil {
-		return status, err
+		return nil, err
+	}
+	held, err := job.Member()
+	if err != nil {
+		return nil, unknownState(jobID, err)
+	}
+	asker, err := askerOf(jobID, held)
+	if err != nil {
+		return nil, err
 	}
 	signee, err := call.session.Signee(ctx)
 	if err != nil {
-		return status, err
+		return nil, err
 	}
-	if signee.Did != status.UserId {
-		return status, unknownJob(jobID)
+	if signee.Did != asker {
+		return nil, unknownJob(jobID)
 	}
-	return status, nil
+	return held, nil
+}
+
+// askerOf is who asked for a job, whichever of api.Job's members it is.
+func askerOf(jobID api.JobId, held any) (api.UserId, error) {
+	switch job := held.(type) {
+	case api.JobPending:
+		return job.Metadata.UserId, nil
+	case api.JobRunning:
+		return job.Metadata.UserId, nil
+	case api.JobComplete:
+		return job.Metadata.UserId, nil
+	case api.JobFailed:
+		return job.Metadata.UserId, nil
+	case api.JobCancelled:
+		return job.Metadata.UserId, nil
+	}
+	return api.UserId{}, unknownState(jobID, fmt.Errorf("%T", held))
+}
+
+func unknownState(jobID api.JobId, err error) error {
+	return fmt.Errorf("job %s is in a state this launcher does not know: %w", jobID, err)
 }
 
 func unknownJob(jobID api.JobId) error {
 	return &mcpRefusal{fmt.Sprintf("No job %s is known to this knowledge base.", jobID)}
 }
 
-// jobAnswer is a job's status as a tool answers it: working, with its last
-// progress; completed, with its result; or cancelled. A job that failed is
-// the tool's error, with the worker's words: a job's failure is the tool's,
-// not the protocol's.
-func jobAnswer(status api.JobStatusResponse) (mcpAnswer, error) {
-	answer := map[string]any{"jobId": status.JobId}
-	switch status.Status {
-	case api.JobStatusResponseStatusPending, api.JobStatusResponseStatusRunning:
+// jobAnswer is a job, one of api.Job's members, as a tool answers it:
+// working, with its last progress; completed, with its result; or cancelled.
+// A job that failed is the tool's error, with the worker's words: a job's
+// failure is the tool's, not the protocol's.
+func jobAnswer(jobID api.JobId, held any) (mcpAnswer, error) {
+	answer := map[string]any{"jobId": jobID}
+	switch job := held.(type) {
+	case api.JobPending:
 		answer["status"] = "working"
-		said, err := storedProgressText(status.Progress)
+	case api.JobRunning:
+		answer["status"] = "working"
+		reported, err := job.Progress.Member()
 		if err != nil {
-			return mcpAnswer{}, fmt.Errorf("job %s's progress cannot be read: %w", status.JobId, err)
+			return mcpAnswer{}, fmt.Errorf("job %s's progress cannot be read: %w", jobID, err)
 		}
-		if said != "" {
-			answer["statusMessage"] = said
+		// Before its first report a job's progress is an empty object.
+		if progress, ok := reported.(api.JobProgress); ok {
+			if said := progressText(progress.Message); said != "" {
+				answer["statusMessage"] = said
+			}
 		}
-	case api.JobStatusResponseStatusComplete:
+	case api.JobComplete:
 		answer["status"] = "completed"
-		if status.Result != nil {
-			answer["result"] = status.Result
-		}
-	case api.JobStatusResponseStatusCancelled:
+		answer["result"] = job.Result
+	case api.JobCancelled:
 		answer["status"] = "cancelled"
-	case api.JobStatusResponseStatusFailed:
-		said := fmt.Sprintf("Job %s failed.", status.JobId)
-		if status.Error != nil {
-			said = fmt.Sprintf("Job %s failed: %s", status.JobId, *status.Error)
-		}
-		return mcpAnswer{}, &mcpRefusal{said}
+	case api.JobFailed:
+		return mcpAnswer{}, &mcpRefusal{fmt.Sprintf("Job %s failed: %s", jobID, job.Error)}
 	default:
-		return mcpAnswer{}, fmt.Errorf("job %s is in a state this launcher does not know: %q", status.JobId, status.Status)
+		return mcpAnswer{}, unknownState(jobID, fmt.Errorf("%T", held))
 	}
 	return mcpAnswer{structured: answer}, nil
-}
-
-// storedProgressText is a job's last progress as the blocking form words it;
-// "" when it has reported none.
-func storedProgressText(progress *api.JobStoredProgress) (string, error) {
-	if progress == nil {
-		return "", nil
-	}
-	var reported api.JobProgress
-	if err := progress.As(&reported); err != nil {
-		return "", err
-	}
-	return progressText(reported.Message), nil
 }

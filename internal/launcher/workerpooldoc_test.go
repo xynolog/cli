@@ -32,7 +32,7 @@ func TestTheWorkerDocumentIsKeptInTheStateHome(t *testing.T) {
 // upstream.lock.json locks, with its descriptor's memory, logging at info.
 func TestTheCatalogWorkerIsTheLaunchersOwn(t *testing.T) {
 	spec := catalogWorkerPool().Spec
-	if string(spec.Worker.Image) != xynologImage("worker", cli.ImagesTag()) || spec.Worker.Resources.Limits.Memory != xynologDescriptor("worker").mem || spec.LogLevel != api.LogLevelInfo {
+	if string(spec.Worker.Image) != xynologImage("worker", cli.ImagesTag()) || string(spec.Worker.Resources.Limits.Memory) != xynologDescriptor("worker").mem || spec.LogLevel != api.LogLevelInfo {
 		t.Errorf("the catalog's worker is %+v, want %s with %s at info", spec, xynologImage("worker", cli.ImagesTag()), xynologDescriptor("worker").mem)
 	}
 }

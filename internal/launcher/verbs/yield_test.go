@@ -2,10 +2,12 @@ package verbs
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	launcher "github.com/xynolog/cli/internal/launcher"
 	"github.com/xynolog/cli/internal/launcher/harness"
 
 	xynolog "github.com/xynolog/sdk/go"
@@ -85,7 +87,7 @@ func jobEnd(t *testing.T, channel bus.Channel, more map[string]any) xynolog.Fram
 func TestYieldDelegateGathersCreatesAndFollowsItsJobInProcess(t *testing.T) {
 	fake, restore := withFake(t)
 	defer restore()
-	completed := jobEnd(t, bus.JobComplete.Channel(), map[string]any{"result": map[string]any{"resourceId": "res-new", "resourceName": "Derived", "truncated": false}})
+	completed := jobEnd(t, bus.JobComplete.Channel(), map[string]any{"result": map[string]any{"resourceId": "res-new", "resourceName": "Derived", "truncated": false, "citations": 0, "citationsDropped": 0}})
 
 	code, out := delegated(t, fake, completed, "--task", "summary")
 	if code != 0 {
@@ -133,6 +135,29 @@ func TestYieldDelegateReportsADeclineInProcess(t *testing.T) {
 	harness.MustContainAll(t, "decline", out, "encrypted", "this PDF is password-protected")
 	if strings.Contains(out, "Generation failed") {
 		t.Errorf("a decline is not a failure:\n%s", out)
+	}
+}
+
+// A job the dispatcher ends, as it does one that was cancelled, ends the
+// command as soon as the dispatcher says so: the launcher's stream names the
+// channel it says it on.
+func TestYieldDelegateHearsTheDispatcherEndItsJob(t *testing.T) {
+	fake, restore := withFake(t)
+	defer restore()
+	var named []bus.Channel
+	defer launcher.UseTransport(func(config xynolog.HTTPTransportConfig) xynolog.Transport {
+		named = config.Channels
+		return fake
+	})()
+	cancelled := jobEnd(t, bus.JobConclude.Channel(), map[string]any{"outcome": "cancelled", "requester": "did:web:example.org:users:t"})
+
+	code, out := delegated(t, fake, cancelled)
+	if code == 0 {
+		t.Fatalf("a cancelled job made nothing, and the command succeeded\n%s", out)
+	}
+	harness.MustContainAll(t, "end", out, "The job was cancelled", "What the job did:  xynolog browse res-src")
+	if !slices.Contains(named, cancelled.Channel) {
+		t.Errorf("the stream names %v, and not %s", named, cancelled.Channel)
 	}
 }
 

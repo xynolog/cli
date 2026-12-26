@@ -161,7 +161,7 @@ func runImage(u *UI, kb kbRoot, service string) (image, memory string, ok bool) 
 		if !ok {
 			return "", "", false
 		}
-		return string(doc.spec.Worker.Image), doc.spec.Worker.Resources.Limits.Memory, true
+		return string(doc.spec.Worker.Image), string(doc.spec.Worker.Resources.Limits.Memory), true
 	}
 	base, err := stack.Read[api.StackKnowledgeBase](filepath.Join(kb.dir, stack.Dir, stack.KnowledgeBaseFile), "KnowledgeBase")
 	if err != nil {

@@ -411,7 +411,7 @@ func flowBrowser(x executor, addr string, doc browserDocument, forceRestart bool
 			}
 			x.say(sayOK, "Browser on %s %s", doc.endpoint(), x.dim("("+took(d)+")"))
 			x.recordShared(ServiceState{Container: sharedContainer("browser"), ID: id, Image: desired,
-				Endpoint: doc.endpoint(), Memory: doc.spec.Resources.Limits.Memory, Ports: portNumbers(needs)})
+				Endpoint: doc.endpoint(), Memory: string(doc.spec.Resources.Limits.Memory), Ports: portNumbers(needs)})
 			return 0
 		})
 }
@@ -420,7 +420,7 @@ func flowBrowser(x executor, addr string, doc browserDocument, forceRestart bool
 // and with the memory, its document names. No record says nothing, so a
 // Browser running without one is restarted into one.
 func recordedAs(rec *ServiceState, doc browserDocument) bool {
-	return rec != nil && rec.Endpoint == doc.endpoint() && rec.Memory == doc.spec.Resources.Limits.Memory
+	return rec != nil && rec.Endpoint == doc.endpoint() && rec.Memory == string(doc.spec.Resources.Limits.Memory)
 }
 
 // sharedRun: one of the containers the launcher runs for every knowledge base here — the
