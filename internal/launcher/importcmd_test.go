@@ -36,14 +36,12 @@ func TestExportImportRoundTrips(t *testing.T) {
 		t.Fatalf("import: exit %d", code)
 	}
 
-	// The KB came back: identity, the event log, and content — byte-identical.
-	for rel, want := range map[string]string{
-		".xynolog/config.yaml":                           "testkb",
-		".xynolog/events/res-1/events-000001.jsonl":      `{"type":"yield:created"}`,
-		".xynolog/events/__system__/events-000001.jsonl": `{"type":"frame:entity-type-added"}`,
-		"docs/overview.md":                               "# Overview",
-		"notes/thesis.md":                                "# Thesis",
-	} {
+	// The KB came back: identity, the record, and content — byte-identical.
+	came := recordFiles(t)
+	came[".xynolog/config.yaml"] = "testkb"
+	came["docs/overview.md"] = "# Overview"
+	came["notes/thesis.md"] = "# Thesis"
+	for rel, want := range came {
 		b, err := os.ReadFile(filepath.Join(dest, rel))
 		if err != nil {
 			t.Errorf("%s did not survive the round trip: %v", rel, err)

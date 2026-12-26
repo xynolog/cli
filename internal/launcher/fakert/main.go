@@ -705,7 +705,7 @@ func remoteKBConfig() string {
 func writeRemoteKB(w io.Writer, withGit bool) error {
 	files := [][2]string{
 		{"./.xynolog/config.yaml", remoteKBConfig()},
-		{"./.xynolog/events/__system__/events-000001.jsonl", `{"type":"frame:entity-type-added"}` + "\n"},
+		{"./.xynolog/vocabulary/events-000001.jsonl", `{"type":"frame:entity-type-added"}` + "\n"},
 	}
 	if withGit {
 		files = append(files, [2]string{"./.git/HEAD", "ref: refs/heads/main\n"})

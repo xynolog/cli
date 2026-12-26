@@ -57,8 +57,15 @@ var mcpHandlers = map[string]mcpHandler{
 		return mcpAnswer{structured: found}, err
 	}),
 
-	"browse_resources": handle(func(ctx context.Context, call mcpCall, args api.BrowseResourcesRequest) (mcpAnswer, error) {
-		listed, err := call.client().Browse.Resources(&args).Fresh(ctx)
+	"browse_resources": handle(func(ctx context.Context, call mcpCall, args struct {
+		Archived   *bool   `json:"archived"`
+		EntityType *string `json:"entityType"`
+		Limit      *int    `json:"limit"`
+		Offset     *int    `json:"offset"`
+	}) (mcpAnswer, error) {
+		listed, err := call.client().Browse.Resources(&api.BrowseResourcesRequest{
+			Archived: args.Archived, EntityType: args.EntityType, Limit: args.Limit, Offset: args.Offset,
+		}).Fresh(ctx)
 		return mcpAnswer{structured: listed}, err
 	}),
 
@@ -248,19 +255,18 @@ var mcpHandlers = map[string]mcpHandler{
 	"frame_entity_types": handle(func(ctx context.Context, call mcpCall, args struct {
 		EntityTypes []string `json:"entityTypes"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Frame.AddEntityTypes(ctx, args.EntityTypes, call.instrument()); err != nil {
-			return mcpAnswer{}, err
+		added, err := call.client().Frame.AddEntityTypes(ctx, args.EntityTypes, call.instrument())
+		if err != nil && len(added) > 0 {
+			err = &mcpRefusal{mcpFailure(call, err) + "\n" + addedBefore(added)}
 		}
-		return mcpAnswer{text: fmt.Sprintf("Added %s.", plural(len(args.EntityTypes), "entity type"))}, nil
+		return mcpAnswer{structured: map[string]any{"added": added, "alreadyThere": alreadyThere(args.EntityTypes, added)}}, err
 	}),
 
 	"frame_tag_schema": handle(func(ctx context.Context, call mcpCall, args struct {
 		Schema api.TagSchema `json:"schema"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Frame.AddTagSchema(ctx, args.Schema, call.instrument()); err != nil {
-			return mcpAnswer{}, err
-		}
-		return mcpAnswer{text: fmt.Sprintf("Added the tag schema %s.", args.Schema.Id)}, nil
+		changed, err := call.client().Frame.AddTagSchema(ctx, args.Schema, call.instrument())
+		return mcpAnswer{structured: api.FrameAddOkResponse{Changed: changed}}, err
 	}),
 
 	"job_status": handle(func(ctx context.Context, call mcpCall, args struct {

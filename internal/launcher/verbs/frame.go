@@ -11,6 +11,7 @@ package verbs
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	launcher "github.com/xynolog/cli/internal/launcher"
@@ -22,8 +23,9 @@ Grow the knowledge base's schema vocabulary — the entity types every other
 flow is expressed in (Person, Organization, Concept, ...). Read the current
 vocabulary back with:  xynolog browse --entity-types
 
-The vocabulary is grow-only, and adding a type that already exists is a
-no-op — so re-running this is always safe.
+The vocabulary is grow-only, and adding a type it has changes nothing, so
+re-running this is always safe: it says which types were new, and which were
+there.
 
 Options:
   --entity-type <name>  Add this entity type (repeatable)
@@ -120,26 +122,39 @@ func Frame(args []string) int {
 		return busFail(u, "frame", err)
 	}
 
-	// One command per type: the protocol has no batch add (the SDK's
-	// addEntityTypes is the same loop). A rejection STOPS the run rather
-	// than pressing on — a total that counted adds the gateway refused
-	// would be a lie, and the untried tags cost nothing to re-issue.
-	var added []string
-	for _, et := range entityTypes {
-		if err := c.Frame.AddEntityType(c.Context(), et, madeWith(instruments)); err != nil {
-			code := busFail(u, "frame", c.Refusal(err))
-			if len(added) > 0 {
-				fmt.Fprintf(os.Stderr, "  Added before the failure: %s\n", strings.Join(added, ", "))
-				fmt.Fprintln(os.Stderr, "  Re-running is safe — adding an existing entity type is a no-op.")
-			}
-			return code
+	added, err := c.Frame.AddEntityTypes(c.Context(), entityTypes, madeWith(instruments))
+	if err != nil {
+		code := busFail(u, "frame", c.Refusal(err))
+		if len(added) > 0 {
+			fmt.Fprintf(os.Stderr, "  %s\n", addedBefore(added))
+			fmt.Fprintln(os.Stderr, "  Re-running is safe — adding an entity type the vocabulary has changes nothing.")
 		}
-		added = append(added, et)
+		return code
 	}
-
-	// "Accepted", not "created": the ack carries no payload, so the gateway
-	// never says whether a type was new or already there.
-	u.Ok("Entity types accepted: %s %s", strings.Join(added, ", "),
-		u.Dim("(xynolog browse --entity-types shows the vocabulary)"))
+	if len(added) > 0 {
+		u.Ok("Added to the vocabulary: %s", strings.Join(added, ", "))
+	}
+	if there := alreadyThere(entityTypes, added); len(there) > 0 {
+		u.Ok("In the vocabulary already: %s", strings.Join(there, ", "))
+	}
+	u.Log("%s", u.Dim("xynolog browse --entity-types shows the vocabulary"))
 	return 0
+}
+
+// addedBefore says which entity types were new to the vocabulary when a
+// failure ended the adding of several.
+func addedBefore(added []string) string {
+	return "Added before the failure: " + strings.Join(added, ", ")
+}
+
+// alreadyThere is the entity types of given that the vocabulary had, each
+// once: those that are not among added, the new ones.
+func alreadyThere(given, added []string) []string {
+	there := []string{}
+	for _, entityType := range given {
+		if !slices.Contains(added, entityType) && !slices.Contains(there, entityType) {
+			there = append(there, entityType)
+		}
+	}
+	return there
 }

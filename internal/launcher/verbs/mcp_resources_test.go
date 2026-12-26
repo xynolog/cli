@@ -8,6 +8,7 @@ package verbs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	launcher "github.com/xynolog/cli/internal/launcher"
@@ -226,9 +228,32 @@ func TestMCPALinkToAKnowledgeBaseNotSignedInToIsRefusedNamingIt(t *testing.T) {
 	}
 }
 
+// linkCaseNames is what a row of Protocol's table says its link names, as this
+// server reads a link: what it is a link to, and the resource, for a
+// resource's.
+func linkCaseNames(t *testing.T, why string, names protocoldata.IdentifiersLinkCasesNames) (linkedTo, string) {
+	t.Helper()
+	switch {
+	case names.KnowledgeBase != nil:
+		return aKnowledgeBase, ""
+	case names.Resource != nil:
+		return aResource, names.Resource.ResourceId
+	case names.Annotation != nil:
+		return anAnnotation, ""
+	case names.Vocabulary != nil:
+		return aVocabulary, ""
+	case names.Principal != nil:
+		return aPrincipal, ""
+	case names.Conversation != nil:
+		return aConversation, ""
+	}
+	t.Fatalf("%s: a link to something this server does not know", why)
+	return "", ""
+}
+
 // Protocol's identifiers/link-cases.json, as this server reads and writes a
-// link: a resource's is read and written, and every other text is none, a
-// knowledge base's own link and an annotation's among them.
+// link: each is read as what it names, a resource's is written too, and every
+// other text is no link.
 func TestMCPLinkCases(t *testing.T) {
 	text, err := os.ReadFile(harness.ProtocolSpec(t, "identifiers", "link-cases.json"))
 	if err != nil {
@@ -241,20 +266,18 @@ func TestMCPLinkCases(t *testing.T) {
 	if len(table.Links) == 0 || len(table.Spellings) == 0 || len(table.Refused) == 0 {
 		t.Fatalf("the table holds %d links, %d spellings and %d texts refused", len(table.Links), len(table.Spellings), len(table.Refused))
 	}
-	reads := func(why, link, knowledgeBase string, resourceID, annotationID *string) {
-		did, resource, ok := readResourceLink(lowerScheme(link))
-		if isResource := resourceID != nil && annotationID == nil; ok != isResource {
-			t.Errorf("%s: %s is a resource's link: %t, read as one: %t", why, link, isResource, ok)
-		} else if ok && (did.String() != knowledgeBase || resource.String() != *resourceID) {
-			t.Errorf("%s: %s read as %s of %s", why, link, resource, did)
+	reads := func(why, link, knowledgeBase string, names protocoldata.IdentifiersLinkCasesNames) {
+		to, resource := linkCaseNames(t, why, names)
+		if read, ok := readLink(lowerScheme(link)); !ok || read.did.String() != knowledgeBase || read.to != to || read.resource.String() != resource {
+			t.Errorf("%s: %s read as a link: %t, to %s %s of %s", why, link, ok, read.to, read.resource, read.did)
 		}
 	}
 	for _, row := range table.Links {
-		reads(row.Why, row.Link, row.KnowledgeBase, row.ResourceId, row.AnnotationId)
-		if row.ResourceId == nil || row.AnnotationId != nil {
+		reads(row.Why, row.Link, row.KnowledgeBase, row.Names)
+		if row.Names.Resource == nil {
 			continue
 		}
-		resource, err := api.ParseResourceId(*row.ResourceId)
+		resource, err := api.ParseResourceId(row.Names.Resource.ResourceId)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -263,26 +286,55 @@ func TestMCPLinkCases(t *testing.T) {
 		}
 	}
 	for _, row := range table.Spellings {
-		reads(row.Why, row.Spelling, row.KnowledgeBase, row.ResourceId, row.AnnotationId)
+		reads(row.Why, row.Spelling, row.KnowledgeBase, row.Names)
 	}
 	for _, row := range table.Refused {
-		if did, resource, ok := readResourceLink(lowerScheme(row.Link)); ok {
-			t.Errorf("%s: %q read as %s of %s", row.Why, row.Link, resource, did)
+		if read, ok := readLink(lowerScheme(row.Link)); ok {
+			t.Errorf("%s: %q read as a link to %s %s of %s", row.Why, row.Link, read.to, read.resource, read.did)
 		}
 	}
 }
 
-// A link has one spelling, but for its scheme's case, and names a resource
-// alone. What is none is refused as no resource, and reaches no knowledge base.
-func TestMCPATextThatIsNoResourcesLinkIsRefused(t *testing.T) {
+// A link to anything but a resource is refused with what it does link to, and
+// reaches no knowledge base.
+func TestMCPALinkToWhatIsNoResourceIsRefusedSayingWhatItIs(t *testing.T) {
+	cs, fake := linkedFixture(t, "example.org:my-kb", localOf("did:web:example.org:my-kb"))
+	const kb = "xyno:did:web:example.org:my-kb"
+	for link, what := range map[string]string{
+		kb:                                  "a knowledge base",
+		kb + "/resources/r1/annotations/a1": "an annotation",
+		kb + "/vocabulary":                  "a knowledge base's vocabulary",
+		"XYNO:did:web:example.org:my-kb/vocabulary":                   "a knowledge base's vocabulary",
+		kb + "/principals/did:web:example.org:my-kb:users:ada":        "a person or an agent",
+		kb + "/principals/did:web:example.org:my-kb:agents:assistant": "a person or an agent",
+		kb + "/conversations/c-1":                                     "a conversation",
+	} {
+		got, err := read(t, cs, link)
+		var refused *jsonrpc.Error
+		if !errors.As(err, &refused) || refused.Code != mcp.CodeResourceNotFound || !strings.HasSuffix(refused.Message, " is a link to "+what+", and names no resource.") {
+			t.Errorf("%s, a link to %s, was read as %q, %v", link, what, got, err)
+		} else if want := jsonText(map[string]string{"uri": lowerScheme(link)}); string(refused.Data) != want {
+			t.Errorf("%s was refused with the data %s, want %s", link, refused.Data, want)
+		}
+	}
+	if sent := fake.RequestLog(); len(sent) != 0 {
+		t.Errorf("links to what is no resource sent %d requests", len(sent))
+	}
+}
+
+// A link has one spelling, but for its scheme's case. What is none is refused
+// as no resource, and reaches no knowledge base.
+func TestMCPATextThatIsNoLinkIsRefused(t *testing.T) {
 	cs, fake := linkedFixture(t, "example.org:my-kb", localOf("did:web:example.org:my-kb"))
 	const kb = "xyno:did:web:example.org:my-kb"
 	for _, text := range []string{
-		"xyno://example.org/my-kb/resources/r1", "xyno:did:web:example.org:%6Dy-kb/resources/r1", kb, kb + "/resources/r1/annotations/a1",
-		kb + "/resources/__system__", kb + "/resources/r%31", kb + "/resources/r1?", kb + "/resources/r1#a1", kb + "/resources/r1\n",
+		"xyno://example.org/my-kb/resources/r1", "xyno:did:web:example.org:%6Dy-kb/resources/r1", kb + "/", kb + "/vocabulary/",
+		kb + "/principals/ada", kb + "/resources/r%31", kb + "/resources/r1?", kb + "/resources/r1#a1", kb + "/resources/r1\n",
 	} {
-		if got, err := read(t, cs, text); err == nil {
-			t.Errorf("%q was read as %q", text, got)
+		got, err := read(t, cs, text)
+		var refused *jsonrpc.Error
+		if !errors.As(err, &refused) || refused.Code != mcp.CodeResourceNotFound || refused.Message != "Resource not found" {
+			t.Errorf("%q was read as %q, %v", text, got, err)
 		}
 	}
 	if sent := fake.RequestLog(); len(sent) != 0 {

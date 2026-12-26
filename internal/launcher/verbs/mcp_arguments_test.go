@@ -11,6 +11,7 @@ package verbs
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -92,13 +93,16 @@ func TestMCPAListSendsTheOffsetStated(t *testing.T) {
 }
 
 // browse_related asks for the page its caller states, states none where its
-// caller does not, and answers where the page stands among them all.
+// caller does not, and answers where the page stands among them all, and what
+// each entry of it is: an annotation or a conversation.
 func TestMCPARelationsPageIsTheOneStated(t *testing.T) {
 	cs, fake, gateway := mcpFixture(t)
 	gateway.documents["/resources/res-1/jsonld"] = `{"resource":{"@context":"https://schema.org/","@id":"res-1","name":"Cited","representations":[]},"annotations":[]}`
 	asked := bus.GatherReferencedByRequested.Request().Channel()
+	const referring = `[{"kind":"annotation","id":"ann-9","resourceName":"Citing","target":{"source":"res-9","selector":{"exact":"as it says"}}},` +
+		`{"kind":"conversation","conversationId":"c-1","title":"What it says"}]`
 	page := func(offset, limit int) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"referencedBy":[{"id":"ann-9","resourceName":"Citing","target":{"source":"res-9","selector":{"exact":"as it says"}}}],"total":120,"offset":%d,"limit":%d}`, offset, limit))
+		return json.RawMessage(fmt.Sprintf(`{"referencedBy":%s,"total":120,"offset":%d,"limit":%d}`, referring, offset, limit))
 	}
 	for _, c := range []struct {
 		stated        map[string]any
@@ -134,8 +138,12 @@ func TestMCPARelationsPageIsTheOneStated(t *testing.T) {
 				t.Errorf("stating %v, its answer's %s is %v, want %d", c.stated, name, answer[name], want)
 			}
 		}
-		if listed, isList := answer["referencedBy"].([]any); !isList || len(listed) != 1 {
-			t.Errorf("stating %v, its answer lists %v, want the page's one annotation", c.stated, answer["referencedBy"])
+		var want any
+		if err := json.Unmarshal([]byte(referring), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(answer["referencedBy"], want) {
+			t.Errorf("stating %v, its answer lists %s, want the page's %s", c.stated, jsonText(answer["referencedBy"]), referring)
 		}
 	}
 	if sent := requestsOf(fake, asked); len(sent) != 2 {
@@ -144,6 +152,20 @@ func TestMCPARelationsPageIsTheOneStated(t *testing.T) {
 
 	for _, limit := range []int{0, 101} {
 		refusedNaming(t, "browse_related with a limit of "+jsonText(limit), callTool(t, cs, "browse_related", map[string]any{"resourceId": "res-1", "limit": limit}), "`limit`")
+	}
+}
+
+func TestMCPAListSendsEveryFilterStated(t *testing.T) {
+	cs, fake, _ := mcpFixture(t)
+	callTool(t, cs, "browse_resources", map[string]any{"archived": true, "entityType": "Person", "limit": 7})
+	sent := requestsOf(fake, bus.BrowseResourcesRequested.Request().Channel())
+	if len(sent) != 1 {
+		t.Fatalf("%d requests, want one", len(sent))
+	}
+	for _, stated := range []string{`"archived":true`, `"entityType":"Person"`, `"limit":7`} {
+		if !strings.Contains(string(sent[0].Payload), stated) {
+			t.Errorf("a list that stated %s did not send it: %s", stated, sent[0].Payload)
+		}
 	}
 }
 
@@ -183,6 +205,76 @@ func TestMCPAListSendsNoFilterItWasNotGiven(t *testing.T) {
 func jsonText(value any) string {
 	written, _ := json.Marshal(value)
 	return string(written)
+}
+
+// frame_entity_types answers with the entity types that were new to the
+// vocabulary and those it had, and frame_tag_schema with whether it changed.
+// An equal tag schema, and no entity type at all, change nothing.
+func TestMCPAFrameToolSaysWhatChanged(t *testing.T) {
+	schema := map[string]any{"schema": map[string]any{
+		"id": "irac", "name": "IRAC", "description": "How a case is argued", "domain": "legal",
+		"tags": []any{map[string]any{"name": "Issue", "description": "What is asked", "examples": []any{}}},
+	}}
+	types := func(names ...string) map[string]any {
+		return map[string]any{"entityTypes": append([]string{}, names...)}
+	}
+	for _, c := range []struct {
+		tool    string
+		args    map[string]any
+		channel bus.Channel
+		changed []bool
+		want    string
+	}{
+		{"frame_entity_types", types("Person", "Place"), "frame:add-entity-type", []bool{false, true}, `{"added":["Place"],"alreadyThere":["Person"]}`},
+		{"frame_entity_types", types("Person"), "frame:add-entity-type", []bool{true}, `{"added":["Person"],"alreadyThere":[]}`},
+		{"frame_entity_types", types("Person"), "frame:add-entity-type", []bool{false}, `{"added":[],"alreadyThere":["Person"]}`},
+		{"frame_entity_types", types("Person", "Person"), "frame:add-entity-type", []bool{true, false}, `{"added":["Person"],"alreadyThere":[]}`},
+		{"frame_entity_types", types("Person", "Person"), "frame:add-entity-type", []bool{false, false}, `{"added":[],"alreadyThere":["Person"]}`},
+		{"frame_entity_types", types(), "frame:add-entity-type", nil, `{"added":[],"alreadyThere":[]}`},
+		{"frame_tag_schema", schema, "frame:add-tag-schema", []bool{true}, `{"changed":true}`},
+		{"frame_tag_schema", schema, "frame:add-tag-schema", []bool{false}, `{"changed":false}`},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			cs, fake, _ := mcpFixture(t)
+			for _, vocabulary := range c.changed {
+				fake.QueueReply(c.channel, changed(vocabulary))
+			}
+			result := callTool(t, cs, c.tool, c.args)
+			if result.IsError {
+				t.Fatalf("%s failed:\n%s", c.tool, said(result))
+			}
+			if got := jsonText(structured(t, result)); got != c.want {
+				t.Errorf("%s of %s answered %s, want %s", c.tool, jsonText(c.args), got, c.want)
+			}
+		})
+	}
+}
+
+// A refusal part way tells which entity types were new until then, since
+// those stay, and names no other as there.
+func TestMCPAFrameToolRefusedPartWaySaysWhatWasNewUntilThen(t *testing.T) {
+	for _, c := range []struct {
+		changed []bool
+		want    string
+	}{
+		{[]bool{true, false}, "The knowledge base refused it: vocabulary is frozen\nAdded before the failure: Person"},
+		{[]bool{false, false}, "The knowledge base refused it: vocabulary is frozen"},
+	} {
+		cs, fake, _ := mcpFixture(t)
+		for _, vocabulary := range c.changed {
+			fake.QueueReply("frame:add-entity-type", changed(vocabulary))
+		}
+		fake.RefuseWhen(func(_ bus.Channel, payload json.RawMessage) json.RawMessage {
+			if !strings.Contains(string(payload), "Place") {
+				return nil
+			}
+			return json.RawMessage(`{"message":"vocabulary is frozen"}`)
+		})
+		result := callTool(t, cs, "frame_entity_types", map[string]any{"entityTypes": []string{"Person", "Organization", "Place", "Event"}})
+		if !result.IsError || said(result) != c.want {
+			t.Errorf("changing %v, then refused, answered (an error: %t) %q, want %q", c.changed, result.IsError, said(result), c.want)
+		}
+	}
 }
 
 // Every id is held to its kind's rule, mark's and bind's included, and a

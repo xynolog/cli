@@ -12,11 +12,13 @@ package verbs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	launcher "github.com/xynolog/cli/internal/launcher"
@@ -29,12 +31,30 @@ const (
 	linkScheme    = "xyno:"
 	linkResources = "/resources/"
 	// mcpResourceTemplate takes every link to a resource, and more: it finds
-	// the handler, and readResourceLink reads the link.
+	// the handler, and readLink reads the link.
 	mcpResourceTemplate = linkScheme + "{+knowledgeBase}" + linkResources + "{resourceId}"
-	// systemResource is the resource id that names no resource, and no link
-	// holds: a knowledge base's own events are filed under it.
-	systemResource = "__system__"
 )
+
+// linkedTo is what a link names, in the words a link to no resource is
+// refused with.
+type linkedTo string
+
+const (
+	aKnowledgeBase linkedTo = "a knowledge base"
+	aResource      linkedTo = "a resource"
+	anAnnotation   linkedTo = "an annotation"
+	aVocabulary    linkedTo = "a knowledge base's vocabulary"
+	aPrincipal     linkedTo = "a person or an agent"
+	aConversation  linkedTo = "a conversation"
+)
+
+// link is a link as it is read: the knowledge base it is of, what it names
+// there, and, when that is a resource, which.
+type link struct {
+	did      api.KbDid
+	to       linkedTo
+	resource api.ResourceId
+}
 
 // resourceLink is the link to a resource of the knowledge base did.
 func resourceLink(did api.KbDid, resource api.ResourceId) string {
@@ -51,26 +71,55 @@ func lowerScheme(uri string) string {
 	return strings.ToLower(scheme) + ":" + named
 }
 
-// readResourceLink is the resource link names, and the knowledge base it is
-// of; false when link, its scheme in lower case, is none to a resource. The
-// first `/` ends the knowledge base's did, which holds none. link is read as
-// text: net/url takes some texts that are no link, and respells them.
-func readResourceLink(link string) (did api.KbDid, resource api.ResourceId, ok bool) {
-	named, isLink := strings.CutPrefix(link, linkScheme)
-	end := strings.Index(named, "/")
-	if !isLink || end < 0 {
-		return did, resource, false
+// readLink is text, its scheme in lower case, read as a link; false when it is
+// none. The first `/` ends the knowledge base's did, which holds none. text is
+// read as it is: net/url takes some texts that are no link, and respells them.
+func readLink(text string) (link, bool) {
+	named, isLink := strings.CutPrefix(text, linkScheme)
+	kb, within := named, ""
+	if end := strings.Index(named, "/"); end >= 0 {
+		kb, within = named[:end], named[end:]
 	}
-	did, err := api.ParseKbDid(named[:end])
+	did, err := api.ParseKbDid(kb)
+	if !isLink || err != nil {
+		return link{}, false
+	}
+	read := link{did: did}
+	if within == "" {
+		read.to = aKnowledgeBase
+	} else if within == "/vocabulary" {
+		read.to = aVocabulary
+	} else if principal, ok := strings.CutPrefix(within, "/principals/"); ok {
+		read.to = aPrincipal
+		_, err = api.ParsePrincipalDid(principal)
+	} else if conversation, ok := strings.CutPrefix(within, "/conversations/"); ok {
+		read.to = aConversation
+		_, err = api.ParseConversationId(conversation)
+	} else if resource, ok := strings.CutPrefix(within, linkResources); ok {
+		resource, annotation, onOne := strings.Cut(resource, "/annotations/")
+		read.to = aResource
+		read.resource, err = api.ParseResourceId(resource)
+		if onOne && err == nil {
+			read = link{did: did, to: anAnnotation}
+			_, err = api.ParseAnnotationId(annotation)
+		}
+	} else {
+		return link{}, false
+	}
 	if err != nil {
-		return did, resource, false
+		return link{}, false
 	}
-	id, isResource := strings.CutPrefix(named[end:], linkResources)
-	if !isResource || id == systemResource {
-		return did, resource, false
+	return read, true
+}
+
+// noResource is the refusal of uri, a link to something that is no resource:
+// a resource not found, as MCP has it, in words that say what it is.
+func noResource(uri string, to linkedTo) error {
+	data, err := json.Marshal(map[string]string{"uri": uri})
+	if err != nil {
+		return err
 	}
-	resource, err = api.ParseResourceId(id)
-	return did, resource, err == nil
+	return &jsonrpc.Error{Code: mcp.CodeResourceNotFound, Message: fmt.Sprintf("%s is a link to %s, and names no resource.", uri, to), Data: data}
 }
 
 // signedInCopies is the keys of the knowledge bases of known whose recorded
@@ -161,6 +210,11 @@ func addMCPResources(server *mcp.Server, sessions *launcher.Sessions) {
 				// The template is matched as text, and a link's scheme may be
 				// in any case.
 				request.Params.URI = lowerScheme(request.Params.URI)
+				// The MCP library refuses a link that matches no template, and
+				// does not say why.
+				if link, ok := readLink(request.Params.URI); ok && link.to != aResource {
+					return nil, noResource(request.Params.URI, link.to)
+				}
 			}
 			return next(ctx, method, request)
 		}
@@ -168,11 +222,11 @@ func addMCPResources(server *mcp.Server, sessions *launcher.Sessions) {
 }
 
 func readMCPResource(ctx context.Context, sessions *launcher.Sessions, uri string) (*mcp.ReadResourceResult, error) {
-	did, resource, ok := readResourceLink(uri)
+	link, ok := readLink(uri)
 	if !ok {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	kb, err := linkedKb(did)
+	kb, err := linkedKb(link.did)
 	if err != nil {
 		return nil, err
 	}
@@ -191,14 +245,14 @@ func readMCPResource(ctx context.Context, sessions *launcher.Sessions, uri strin
 	if err != nil {
 		return nil, err
 	}
-	if now != did {
-		return nil, &mcpRefusal{fmt.Sprintf("The link is to %s, which `%s` is recorded as, and %s answers there.", did, kb, now)}
+	if now != link.did {
+		return nil, &mcpRefusal{fmt.Sprintf("The link is to %s, which `%s` is recorded as, and %s answers there.", link.did, kb, now)}
 	}
-	descriptor, err := c.Browse.Resource(resource).Fresh(ctx)
+	descriptor, err := c.Browse.Resource(link.resource).Fresh(ctx)
 	if err != nil {
 		return nil, c.Refusal(err)
 	}
-	text, err := c.Browse.ResourceContent(ctx, resource)
+	text, err := c.Browse.ResourceContent(ctx, link.resource)
 	if err != nil {
 		return nil, c.Refusal(err)
 	}
