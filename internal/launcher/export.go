@@ -41,8 +41,8 @@ from the log, and they live outside the KB root anyway.
 
 The archive is the KB directory itself, so it needs no Xynolog to read:
 
-  tar -xzf kb.tar.gz          # a working KB directory
-  cat .xynolog/events/*.jsonl # the history, one JSON object per line
+  tar -xzf kb.tar.gz   # a working KB directory
+  find .xynolog -name '*.jsonl' -exec cat {} +   # the history, one event a line
 
 Options:
   --root <path|name>    KB to export (default: the root containing the cwd)

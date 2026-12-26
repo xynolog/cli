@@ -11,8 +11,13 @@ package launcher
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/json"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -20,8 +25,36 @@ import (
 	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
-// fakeKB builds a KB root: content at natural paths, a committed-looking event
-// log, a .xynolog/config.yaml, and a .git that must NOT ride along.
+// recordFiles is an event file of each kind of log a knowledge base's record
+// has, with an event in it that names the kind, at the path Protocol's
+// archivist/layout.json keeps it at.
+func recordFiles(t *testing.T) map[string]string {
+	t.Helper()
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "archivist", "layout.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var layout struct {
+		Streams   map[string]struct{ Path string }
+		EventFile struct{ Name string }
+	}
+	if err := json.Unmarshal(text, &layout); err != nil {
+		t.Fatal(err)
+	}
+	if len(layout.Streams) == 0 || layout.EventFile.Name == "" {
+		t.Fatalf("the layout has no logs: %s", text)
+	}
+	// A part of a path that is the log's own is written as its name.
+	named := strings.NewReplacer("{", "", "}", "")
+	files := map[string]string{}
+	for kind, log := range layout.Streams {
+		files[named.Replace(log.Path+"/"+layout.EventFile.Name)] = `{"of":"` + kind + `"}` + "\n"
+	}
+	return files
+}
+
+// fakeKB builds a KB root: content at natural paths, a committed-looking
+// record, a .xynolog/config.yaml, and a .git that must NOT ride along.
 func fakeKB(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -37,8 +70,9 @@ func fakeKB(t *testing.T) string {
 	write("docs/overview.md", "# Overview\n")
 	write("notes/thesis.md", "# Thesis\n")
 	write(".xynolog/config.yaml", "project:\n  name: testkb\ngit:\n  sync: false\nsite:\n  domain: example.org\n  siteName: Test KB\n")
-	write(".xynolog/events/res-1/events-000001.jsonl", `{"type":"yield:created"}`+"\n")
-	write(".xynolog/events/__system__/events-000001.jsonl", `{"type":"frame:entity-type-added"}`+"\n")
+	for rel, events := range recordFiles(t) {
+		write(rel, events)
+	}
 	// The file-edit history. Excluded by default — the event log is the KB's
 	// history.
 	write(".git/HEAD", "ref: refs/heads/main\n")
@@ -81,13 +115,7 @@ func TestExportCarriesTheDurableKBAndExcludesGit(t *testing.T) {
 	}
 	got := strings.Join(archiveEntries(t, out), "\n")
 
-	for _, want := range []string{
-		"docs/overview.md",
-		"notes/thesis.md",
-		".xynolog/config.yaml",
-		".xynolog/events/res-1/events-000001.jsonl",
-		".xynolog/events/__system__/events-000001.jsonl",
-	} {
+	for _, want := range append(slices.Collect(maps.Keys(recordFiles(t))), "docs/overview.md", "notes/thesis.md", ".xynolog/config.yaml") {
 		if !strings.Contains(got, want) {
 			t.Errorf("archive is missing %q; it holds:\n%s", want, got)
 		}
@@ -191,9 +219,22 @@ func TestExportWithGitIncludesTheRepo(t *testing.T) {
 		}
 	}
 	// The durable KB is in BOTH — the flag adds, it never substitutes.
-	for _, always := range []string{".xynolog/config.yaml", ".xynolog/events/res-1/events-000001.jsonl", "docs/overview.md"} {
+	for _, always := range append(slices.Collect(maps.Keys(recordFiles(t))), ".xynolog/config.yaml", "docs/overview.md") {
 		if !strings.Contains(withGit, always) || !strings.Contains(without, always) {
 			t.Errorf("%q must be in both archives", always)
+		}
+	}
+}
+
+// The command export's help gives for a KB's history finds every log of it.
+func TestExportsHelpFindsTheWholeHistory(t *testing.T) {
+	command := regexp.MustCompile(`find (\S+) -name '([^']+)' -exec cat \{\} \+`).FindStringSubmatch(exportUsage)
+	if command == nil {
+		t.Fatalf("the help gives no command for the history:\n%s", exportUsage)
+	}
+	for file := range recordFiles(t) {
+		if found, err := path.Match(command[2], path.Base(file)); err != nil || !found || !strings.HasPrefix(file, command[1]+"/") {
+			t.Errorf("%q does not find %s: %v", command[0], file, err)
 		}
 	}
 }

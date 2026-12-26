@@ -6895,7 +6895,7 @@ func TestExportRepoStreamsTheCodespacesKB(t *testing.T) {
 		t.Fatalf("export: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	entries := tarGzEntries(t, archive)
-	mustContain(t, "archive", entries, ".xynolog/config.yaml", ".xynolog/events/__system__/events-000001.jsonl")
+	mustContain(t, "archive", entries, ".xynolog/config.yaml", ".xynolog/vocabulary/events-000001.jsonl")
 	if strings.Contains(entries, ".git/") {
 		t.Errorf("the archive carries .git without --with-git:\n%s", entries)
 	}
@@ -13478,12 +13478,12 @@ func TestBeckonSaysWhenNobodyIsSubscribed(t *testing.T) {
 // it would leave the whole verb family tested against a double that could agree
 // with a bug.
 func TestFrameAddsEachEntityTypeSeparately(t *testing.T) {
-	s := busScenario(t, `FAKERT_BUS_REPLY_frame_add_entity_type={}`)
+	s := busScenario(t, `FAKERT_BUS_REPLY_frame_add_entity_type={"changed":true}`)
 	stdout, stderr, code := s.run(t, "frame", "--entity-type", "Person", "--entity-type", "Organization")
 	if code != 0 {
 		t.Fatalf("frame: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	mustContain(t, "stdout", stdout, "Person", "Organization")
+	mustContain(t, "stdout", stdout, "Added to the vocabulary: Person, Organization")
 
 	all := emits(t, s)
 	if len(all) != 2 {

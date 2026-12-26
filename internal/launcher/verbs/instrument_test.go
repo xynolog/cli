@@ -71,7 +71,7 @@ func TestAVerbsWriteStatesWhatItsCallerNamed(t *testing.T) {
 		{"mark --delete", Mark, []string{"res-1", "--delete", "ann-1"}, "mark:delete", `{"annotationId":"ann-1"}`, 1},
 		{"bind", Bind, []string{"res-1", "ann-1", "res-2"}, "bind:update-body", `{}`, 1},
 		{"bind --unbind", Bind, []string{"res-1", "ann-1", "--unbind", "res-2"}, "bind:update-body", `{}`, 1},
-		{"frame", Frame, []string{"--entity-type", "Person", "--entity-type", "Organization"}, "frame:add-entity-type", `{}`, 2},
+		{"frame", Frame, []string{"--entity-type", "Person", "--entity-type", "Organization"}, "frame:add-entity-type", string(changed(true)), 2},
 	} {
 		for _, naming := range namings {
 			t.Run(c.name+", "+naming.name, func(t *testing.T) {
@@ -182,11 +182,11 @@ var mcpWrites = map[string]struct {
 	"bind_link": {map[string]any{"resourceId": "res-1", "annotationId": "ann-1", "operations": []any{
 		map[string]any{"op": "add", "item": map[string]any{"type": "SpecificResource", "source": "res-2", "purpose": "linking"}},
 	}}, "bind:update-body", `{}`},
-	"frame_entity_types": {map[string]any{"entityTypes": []any{"Person"}}, "frame:add-entity-type", `{}`},
+	"frame_entity_types": {map[string]any{"entityTypes": []any{"Person"}}, "frame:add-entity-type", string(changed(true))},
 	"frame_tag_schema": {map[string]any{"schema": map[string]any{
 		"id": "irac", "name": "IRAC", "description": "How a case is argued", "domain": "legal",
 		"tags": []any{map[string]any{"name": "Issue", "description": "What is asked", "examples": []any{}}},
-	}}, "frame:add-tag-schema", `{}`},
+	}}, "frame:add-tag-schema", string(changed(true))},
 	// An upload goes to the gateway's route, and by no channel.
 	"yield_resource": {args: map[string]any{"name": "Notes", "file": "hello", "format": "text/markdown", "storageUri": "file://notes.md"}},
 }

@@ -716,10 +716,11 @@ state home, mode 0600. No password ever reaches the launcher; a script's
 session is the stored refresh token from one interactive sign-in.
 `xynolog yield --upload <file>` then registers files as KB resources.
 Files must live under the KB root (storage URIs are repo-relative; the
-content belongs in the repo) — and commit the `.xynolog/events/` files an
-upload creates: they ARE the documents. A file in a hidden place is refused:
+content belongs in the repo) — and commit the event files an upload adds
+under `.xynolog/`: they ARE the documents. A file in a hidden place is refused:
 one whose path from the KB root has a file or folder name that begins with
-`.`, such as `.github/page.md`. Both verbs speak to the gateway
+`.`, such as `.github/page.md`. So is a file that is a resource's already,
+whether or not it has changed since. Both verbs speak to the gateway
 through the Go SDK (`github.com/xynolog/sdk/go`), whose types are generated
 from the gateway's OpenAPI document, as the TypeScript SDK's are.
 Both take `--repo <owner/name>` to target a codespace stack through its
@@ -762,7 +763,8 @@ progress:
 
 - `xynolog yield --delegate <resourceId> [<annotationId>] --storage-uri
   <uri> --title <text>` gathers context around the resource (or one of its
-  annotations) and generates a new resource from it.
+  annotations) and generates a new resource from it, at a storage URI where
+  there is no file yet.
 - `xynolog mark --delegate <resourceId> --motivation <m>` has the worker read
   the whole resource and annotate it: `highlighting`, `commenting`,
   `assessing`, `linking` (references to the entity types `--entity-type`
@@ -1010,7 +1012,8 @@ the other clients' form. What the server does that a verb does not:
   and asks it for its domain first: a codespace can be made again with another.
   Where two copies of one KB are signed in to, a link to it is refused, naming
   both, and neither's resources are listed. A KB with no recorded did:web has no
-  links. A tool's `kb` reaches any of them.
+  links. A tool's `kb` reaches any of them. A link to something else, such as
+  the vocabulary, a person or a conversation, is refused, saying what it is to.
 - **A delegated job** (`mark_delegate`, `yield_generate`) is followed on the
   job channels the session's stream carries, its progress sent as
   notifications when the client gave a progress token; a cancelled call
