@@ -12,7 +12,6 @@ package verbs
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -113,13 +112,11 @@ func readLink(text string) (link, bool) {
 }
 
 // noResource is the refusal of uri, a link to something that is no resource:
-// a resource not found, as MCP has it, in words that say what it is.
+// the library's own of a resource not found, in words that say what it is.
 func noResource(uri string, to linkedTo) error {
-	data, err := json.Marshal(map[string]string{"uri": uri})
-	if err != nil {
-		return err
-	}
-	return &jsonrpc.Error{Code: mcp.CodeResourceNotFound, Message: fmt.Sprintf("%s is a link to %s, and names no resource.", uri, to), Data: data}
+	refusal := mcp.ResourceNotFoundError(uri).(*jsonrpc.Error)
+	refusal.Message = fmt.Sprintf("%s is a link to %s, and names no resource.", uri, to)
+	return refusal
 }
 
 // signedInCopies is the keys of the knowledge bases of known whose recorded

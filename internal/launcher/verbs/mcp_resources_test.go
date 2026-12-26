@@ -310,11 +310,16 @@ func TestMCPALinkToWhatIsNoResourceIsRefusedSayingWhatItIs(t *testing.T) {
 		kb + "/conversations/c-1":                                     "a conversation",
 	} {
 		got, err := read(t, cs, link)
-		var refused *jsonrpc.Error
-		if !errors.As(err, &refused) || refused.Code != mcp.CodeResourceNotFound || !strings.HasSuffix(refused.Message, " is a link to "+what+", and names no resource.") {
+		var refused, notFound *jsonrpc.Error
+		if !errors.As(err, &refused) || !errors.As(mcp.ResourceNotFoundError(lowerScheme(link)), &notFound) {
 			t.Errorf("%s, a link to %s, was read as %q, %v", link, what, got, err)
-		} else if want := jsonText(map[string]string{"uri": lowerScheme(link)}); string(refused.Data) != want {
-			t.Errorf("%s was refused with the data %s, want %s", link, refused.Data, want)
+			continue
+		}
+		if !strings.HasSuffix(refused.Message, " is a link to "+what+", and names no resource.") {
+			t.Errorf("%s, a link to %s, was refused with %q", link, what, refused.Message)
+		}
+		if refused.Code != notFound.Code || string(refused.Data) != string(notFound.Data) {
+			t.Errorf("%s was refused with %d and %s, and a resource not found has %d and %s", link, refused.Code, refused.Data, notFound.Code, notFound.Data)
 		}
 	}
 	if sent := fake.RequestLog(); len(sent) != 0 {
