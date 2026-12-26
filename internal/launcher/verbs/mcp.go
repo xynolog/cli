@@ -30,6 +30,7 @@ import (
 	launcher "github.com/xynolog/cli/internal/launcher"
 
 	xynolog "github.com/xynolog/sdk/go"
+	"github.com/xynolog/sdk/go/api"
 	"github.com/xynolog/sdk/go/mcptools"
 )
 
@@ -42,7 +43,10 @@ AI application, over MCP on stdin and stdout. The application runs it:
 
 Every tool acts as whoever signed in to the knowledge base it is for, through
 a session that renews itself. The knowledge_bases tool lists them; every other
-tool takes one by its key as kb. Logs go to stderr.
+tool takes one by its key as kb. The record names the application that called,
+as it names itself to MCP, as what each write was made with. What a delegated
+job writes names what its worker used, and not the application. Logs go to
+stderr.
 
 Options:
   --help   Show this help
@@ -96,6 +100,10 @@ type mcpCall struct {
 
 // client is the SDK client of the call's knowledge base.
 func (c mcpCall) client() *launcher.VerbClient { return c.session.Client() }
+
+// instrument is what a write of the call is made with: the application that
+// made the call.
+func (c mcpCall) instrument() *[]api.Instrument { return calledBy(c.request.ClientInfo()) }
 
 // mcpAnswer is what a tool answers: its structured result, when its tool has
 // an output schema, its words, and links to the resources it names.

@@ -27,6 +27,7 @@ Options:
   --annotation <id>    The linking annotation (bare: second)
   --target <id>        The resource it refers to (bare: third)
   --unbind <id>        Remove that target instead of adding it
+  --instrument <name>  What you do this with (repeatable; default: xynolog)
   --repo <owner/name>  Target a codespace stack
   --root <path>        Target the stack of the knowledge base at path
   --runtime <rt>       Target a stack here
@@ -37,12 +38,14 @@ Options:
 ` + idsNote + `
   ` + bindIDs + `
 
+` + instrumentNote + `
+
 Requires a session:  xynolog login
 `
 
 func Bind(args []string) int {
 	u := launcher.NewUI(false)
-	var positional []string
+	var positional, instruments []string
 	var resourceID, annotationID, target, repo string
 	unbind, wantLocal := false, false
 	rootFlag := ""
@@ -68,6 +71,11 @@ options:
 			ok = idValue(u, "target", val, &target)
 		case "--unbind":
 			unbind, ok = true, idValue(u, "target", val, &target)
+		case "--instrument":
+			var value string
+			if value, ok = val(); ok {
+				ok = instrumentNamed(u, value, &instruments)
+			}
 		case "--repo":
 			repo, ok = val()
 		case "--root":
@@ -142,7 +150,7 @@ options:
 		Op:   api.BindBodyOperationOp(op),
 		Item: &item,
 	}}
-	if err := c.Bind.Body(c.Context(), rid, aid, operations); err != nil {
+	if err := c.Bind.Body(c.Context(), rid, aid, operations, madeWith(instruments)); err != nil {
 		return busFail(u, "bind", c.Refusal(err))
 	}
 	if unbind {

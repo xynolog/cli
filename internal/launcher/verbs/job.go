@@ -26,9 +26,10 @@ import (
 	"github.com/xynolog/sdk/go/bus"
 )
 
-// jobChannels: the broadcasts a delegated job is followed on. A delegated
+// jobChannels: the broadcasts a delegated job is followed on, its worker's
+// and, where the dispatcher ends the job itself, the dispatcher's. A delegated
 // verb's client hears them, so its follower does (launcher.Session.Client).
-var jobChannels = []bus.Channel{bus.JobReportProgress.Channel(), bus.JobComplete.Channel(), bus.JobFail.Channel()}
+var jobChannels = []bus.Channel{bus.JobReportProgress.Channel(), bus.JobComplete.Channel(), bus.JobFail.Channel(), bus.JobConclude.Channel()}
 
 // arrival is what the stream delivered on a channel: a frame, or, in place of
 // one it refused, the refusal.

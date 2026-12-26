@@ -27,17 +27,20 @@ no-op — so re-running this is always safe.
 
 Options:
   --entity-type <name>  Add this entity type (repeatable)
+  --instrument <name>   What you do this with (repeatable; default: xynolog)
   --repo <owner/name>   Target a codespace stack
   --root <path>         Target the stack of the knowledge base at path
   --runtime <rt>        Target a stack here
   --help                Show this help
+
+` + instrumentNote + `
 
 Requires a session:  xynolog login
 `
 
 func Frame(args []string) int {
 	u := launcher.NewUI(false)
-	var entityTypes []string
+	var entityTypes, instruments []string
 	var repo string
 	wantLocal := false
 	rootFlag := ""
@@ -64,6 +67,11 @@ func Frame(args []string) int {
 				return 1
 			}
 			entityTypes = append(entityTypes, v)
+		case "--instrument":
+			v, ok := val()
+			if !ok || !instrumentNamed(u, v, &instruments) {
+				return 1
+			}
 		case "--repo":
 			v, ok := val()
 			if !ok {
@@ -118,7 +126,7 @@ func Frame(args []string) int {
 	// would be a lie, and the untried tags cost nothing to re-issue.
 	var added []string
 	for _, et := range entityTypes {
-		if err := c.Frame.AddEntityType(c.Context(), et); err != nil {
+		if err := c.Frame.AddEntityType(c.Context(), et, madeWith(instruments)); err != nil {
 			code := busFail(u, "frame", c.Refusal(err))
 			if len(added) > 0 {
 				fmt.Fprintf(os.Stderr, "  Added before the failure: %s\n", strings.Join(added, ", "))

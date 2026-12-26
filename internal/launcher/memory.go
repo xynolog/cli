@@ -70,7 +70,7 @@ func startCeilingsGB(plan *launchPlan, browser browserDocument, opts startOption
 			sum += memCeilingGB(plan.Memory["worker"])
 		}
 	}
-	sum += memCeilingGB(browser.spec.Resources.Limits.Memory)
+	sum += memCeilingGB(string(browser.spec.Resources.Limits.Memory))
 	// The collector runs on every start too, but it is not one of ours:
 	// --no-observe declines the backends, never the collector.
 	sum += memCeilingGB(descriptorFor("collector", "otel").mem)

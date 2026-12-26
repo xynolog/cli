@@ -5,7 +5,8 @@ package verbs
 // into the SDK's generated types after its input schema has held them, and
 // each is passed on as it was given: one the caller left out is left out, and
 // the SDK's own rule for it applies, as the client surface states it
-// (protocol/specs/src/client/surface.json) for every SDK.
+// (protocol/specs/src/client/surface.json) for every SDK. A write names the
+// application that called the tool, which no argument says.
 
 import (
 	"context"
@@ -138,7 +139,7 @@ var mcpHandlers = map[string]mcpHandler{
 		Target     api.AnnotationTarget  `json:"target"`
 		Body       *api.AnnotationBodies `json:"body"`
 	}) (mcpAnswer, error) {
-		created, err := call.client().Mark.Annotation(ctx, api.CreateAnnotationRequest{Motivation: args.Motivation, Target: args.Target, Body: args.Body})
+		created, err := call.client().Mark.Annotation(ctx, api.CreateAnnotationRequest{Motivation: args.Motivation, Target: args.Target, Body: args.Body}, call.instrument())
 		return mcpAnswer{structured: created}, err
 	}),
 
@@ -146,7 +147,7 @@ var mcpHandlers = map[string]mcpHandler{
 		ResourceId   api.ResourceId   `json:"resourceId"`
 		AnnotationId api.AnnotationId `json:"annotationId"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Mark.Delete(ctx, args.ResourceId, args.AnnotationId); err != nil {
+		if err := call.client().Mark.Delete(ctx, args.ResourceId, args.AnnotationId, call.instrument()); err != nil {
 			return mcpAnswer{}, err
 		}
 		return mcpAnswer{text: fmt.Sprintf("Deleted annotation %s from resource %s.", args.AnnotationId, args.ResourceId)}, nil
@@ -155,7 +156,7 @@ var mcpHandlers = map[string]mcpHandler{
 	"mark_archive": handle(func(ctx context.Context, call mcpCall, args struct {
 		ResourceId api.ResourceId `json:"resourceId"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Mark.Archive(ctx, args.ResourceId); err != nil {
+		if err := call.client().Mark.Archive(ctx, args.ResourceId, call.instrument()); err != nil {
 			return mcpAnswer{}, err
 		}
 		return mcpAnswer{text: fmt.Sprintf("Archived resource %s.", args.ResourceId)}, nil
@@ -190,7 +191,7 @@ var mcpHandlers = map[string]mcpHandler{
 		AnnotationId api.AnnotationId        `json:"annotationId"`
 		Operations   []api.BindBodyOperation `json:"operations"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Bind.Body(ctx, args.ResourceId, args.AnnotationId, args.Operations); err != nil {
+		if err := call.client().Bind.Body(ctx, args.ResourceId, args.AnnotationId, args.Operations, call.instrument()); err != nil {
 			return mcpAnswer{}, err
 		}
 		return mcpAnswer{text: fmt.Sprintf("Changed the body of annotation %s on resource %s.", args.AnnotationId, args.ResourceId)}, nil
@@ -203,7 +204,7 @@ var mcpHandlers = map[string]mcpHandler{
 		StorageUri string  `json:"storageUri"`
 		Language   *string `json:"language"`
 	}) (mcpAnswer, error) {
-		upload := call.client().Yield.Resource(ctx, api.PutBinaryRequest{Name: args.Name, File: api.ByteSourceOf([]byte(args.File)), Format: args.Format, StorageUri: args.StorageUri, Language: args.Language})
+		upload := call.client().Yield.Resource(ctx, api.PutBinaryRequest{Name: args.Name, File: api.ByteSourceOf([]byte(args.File)), Format: args.Format, StorageUri: args.StorageUri, Language: args.Language, Instrument: call.instrument()})
 		created, err := upload.Wait(ctx)
 		return mcpAnswer{structured: map[string]any{"resourceId": created.ResourceId}}, err
 	}),
@@ -247,7 +248,7 @@ var mcpHandlers = map[string]mcpHandler{
 	"frame_entity_types": handle(func(ctx context.Context, call mcpCall, args struct {
 		EntityTypes []string `json:"entityTypes"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Frame.AddEntityTypes(ctx, args.EntityTypes); err != nil {
+		if err := call.client().Frame.AddEntityTypes(ctx, args.EntityTypes, call.instrument()); err != nil {
 			return mcpAnswer{}, err
 		}
 		return mcpAnswer{text: fmt.Sprintf("Added %s.", plural(len(args.EntityTypes), "entity type"))}, nil
@@ -256,7 +257,7 @@ var mcpHandlers = map[string]mcpHandler{
 	"frame_tag_schema": handle(func(ctx context.Context, call mcpCall, args struct {
 		Schema api.TagSchema `json:"schema"`
 	}) (mcpAnswer, error) {
-		if err := call.client().Frame.AddTagSchema(ctx, args.Schema); err != nil {
+		if err := call.client().Frame.AddTagSchema(ctx, args.Schema, call.instrument()); err != nil {
 			return mcpAnswer{}, err
 		}
 		return mcpAnswer{text: fmt.Sprintf("Added the tag schema %s.", args.Schema.Id)}, nil
@@ -265,11 +266,11 @@ var mcpHandlers = map[string]mcpHandler{
 	"job_status": handle(func(ctx context.Context, call mcpCall, args struct {
 		JobId api.JobId `json:"jobId"`
 	}) (mcpAnswer, error) {
-		status, err := callersJob(ctx, call, args.JobId)
+		job, err := callersJob(ctx, call, args.JobId)
 		if err != nil {
 			return mcpAnswer{}, err
 		}
-		return jobAnswer(status)
+		return jobAnswer(args.JobId, job)
 	}),
 
 	"job_cancel": handle(func(ctx context.Context, call mcpCall, args struct {

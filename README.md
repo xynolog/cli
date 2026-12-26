@@ -783,6 +783,23 @@ non-zero. What `mark --delegate` sends for each motivation is the
 `mark.delegate` row of `protocol/specs/src/client/surface.json`, which every SDK
 runs.
 
+### Saying what a write was made with
+
+The record keeps what each write was made with, its instrument, beside who made
+it. Who is the sign-in's: the gateway reads it off the token, and no option says
+it. What is the caller's to say. `xynolog mark` (`--delete` too), `bind`
+(`--unbind` too), `frame` and `yield --upload` each take `--instrument <name>`,
+once for each thing used, and every write the command makes says all of them:
+
+```bash
+xynolog mark <resourceId> --body-text "Two dates conflict here" --instrument gemma2:27b
+```
+
+An AI agent that runs a command gives its own model, by the identifier its
+provider gives it, and each command's help asks it to. With no `--instrument`,
+a write says `xynolog` and the launcher's version. `--delegate` takes none: the
+worker does that work, and says what it used.
+
 ### Searching a KB
 
 `xynolog browse` lists and shows what a KB holds; `xynolog match` searches
@@ -977,6 +994,11 @@ the other clients' form. What the server does that a verb does not:
   validates its own call with the JSON Schema library the launcher's documents
   are read with. A refusal is the tool's error, which the model can act on, not
   a protocol error.
+- **A write names the application that called**: the record keeps the `name` and
+  `version` the application gives MCP as its `clientInfo` as what the write was
+  made with, or `xynolog mcp` and the launcher's version for one that gives no
+  name. No tool takes it as an argument. What a delegated job writes names what
+  its worker used, and not the application.
 - **A resource is named by its link**, as every client of a KB writes one:
   `xyno:did:web:example.org:my-kb/resources/<id>` for a resource of
   `did:web:example.org:my-kb`, the form Protocol's

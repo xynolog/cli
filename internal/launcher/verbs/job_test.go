@@ -42,18 +42,18 @@ func jobIdOf(t *testing.T, text string) api.JobId {
 }
 
 func TestJobResultIsReadAsItsVerbs(t *testing.T) {
-	const counts, resource, decline = `{"found":4,"persisted":3}`, `{"resourceId":"res-new","resourceName":"Generated","truncated":false}`, `{"declined":true,"reason":"encrypted"}`
+	const counts, resource, decline = `{"found":4,"persisted":3}`, `{"resourceId":"res-new","resourceName":"Generated","truncated":false,"citations":2,"citationsDropped":1}`, `{"declined":true,"reason":"encrypted"}`
 	declined := api.JobDeclined{Declined: true, Reason: "encrypted"}
 	for _, c := range []struct {
 		name, result string
 		mark, yield  any // nil: an error
 	}{
 		{"a mark job's counts", counts, api.MarkJobDone{Found: 4, Persisted: 3}, nil},
-		{"the resource a yield job made", resource, nil, api.YieldJobDone{ResourceId: resourceIdOf(t, "res-new"), ResourceName: "Generated"}},
+		{"the resource a yield job made", resource, nil, api.YieldJobDone{ResourceId: resourceIdOf(t, "res-new"), ResourceName: "Generated", Citations: 2, CitationsDropped: 1}},
 		{"a decline", decline, declined, declined},
 		{"no member's required members", `{}`, nil, nil},
 		{"half of a member's required members", `{"found":4,"resourceId":"res-new"}`, nil, nil},
-		{"both members' required members", `{"found":4,"persisted":3,"resourceId":"res-new","resourceName":"Generated","truncated":false,"declined":true,"reason":"empty"}`, nil, nil},
+		{"both members' required members", `{"found":4,"persisted":3,"resourceId":"res-new","resourceName":"Generated","truncated":false,"citations":2,"citationsDropped":1,"declined":true,"reason":"empty"}`, nil, nil},
 	} {
 		var asMark api.MarkJobResult
 		var asYield api.YieldJobResult

@@ -35,6 +35,13 @@ func mcpClient(t *testing.T) *mcp.ClientSession {
 // mcpClientWith is mcpClient, the client made with options.
 func mcpClientWith(t *testing.T, options *mcp.ClientOptions) *mcp.ClientSession {
 	t.Helper()
+	return connectedTo(t, mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, options), nil)
+}
+
+// connectedTo is client's session with the MCP server, over the sign-ins on
+// disk.
+func connectedTo(t *testing.T, client *mcp.Client, options *mcp.ClientSessionOptions) *mcp.ClientSession {
+	t.Helper()
 	sessions := launcher.NewSessions(launcher.NewUI(false), jobChannels...)
 	t.Cleanup(sessions.Close)
 	server, err := newMCPServer(sessions)
@@ -46,7 +53,7 @@ func mcpClientWith(t *testing.T, options *mcp.ClientOptions) *mcp.ClientSession 
 	if _, err := server.Connect(ctx, serverSide, nil); err != nil {
 		t.Fatal(err)
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, options).Connect(ctx, clientSide, nil)
+	cs, err := client.Connect(ctx, clientSide, options)
 	if err != nil {
 		t.Fatal(err)
 	}

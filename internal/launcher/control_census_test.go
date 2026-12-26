@@ -540,7 +540,8 @@ func pascal(kebab string) string {
 // themselves: they identify or annotate a schema, or apply one whose own
 // keywords refuse. discriminator is OpenAPI's annotation naming the oneOf
 // member a value states, which the validator does not read; the oneOf refuses.
-var applyingKeywords = []string{"$comment", "$id", "$ref", "$schema", "description", "discriminator", "items", "properties", "title"}
+// format annotates a schema too, in the draft the validator reads them by.
+var applyingKeywords = []string{"$comment", "$id", "$ref", "$schema", "description", "discriminator", "format", "items", "properties", "title"}
 
 // schemaKeywords: the keywords schema uses, its subschemas' included.
 func schemaKeywords(schema map[string]any, into map[string]bool) {

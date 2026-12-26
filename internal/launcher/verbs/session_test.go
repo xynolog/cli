@@ -157,6 +157,8 @@ type gatewayStub struct {
 	shown []shown
 	// emits is the channels of the emits it accepted, in order.
 	emits []bus.Channel
+	// uploads is the form of each upload it accepted, in order, by field.
+	uploads []map[string][]string
 	// streams: clientId → the events its stream is sent.
 	streams map[string]chan string
 	done    chan struct{}
@@ -244,6 +246,17 @@ func (g *gatewayStub) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = io.WriteString(w, `{"subscribers":1}`)
+	case "/resources":
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		g.mu.Lock()
+		g.uploads = append(g.uploads, r.MultipartForm.Value)
+		g.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"resourceId":"res-new"}`)
 	default:
 		document, held := g.documents[r.URL.Path]
 		if !held {
@@ -268,6 +281,18 @@ func (g *gatewayStub) acceptedEmits() []bus.Channel {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]bus.Channel(nil), g.emits...)
+}
+
+// uploadedWith is the instrument each upload stated, in order, "" for one that
+// stated none.
+func (g *gatewayStub) uploadedWith() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var stated []string
+	for _, form := range g.uploads {
+		stated = append(stated, strings.Join(form["instrument"], "\n"))
+	}
+	return stated
 }
 
 // times is how often the token tagged token was shown on route; "" is every
