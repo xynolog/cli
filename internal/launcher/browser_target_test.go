@@ -35,6 +35,32 @@ func TestBrowserTargetFallsBackToTheStableNameForAStaleID(t *testing.T) {
 	if p.State != "running" {
 		t.Errorf("State = %q, want %q from the xynolog-browser fallback", p.State, "running")
 	}
+	// It is another container than the recorded one, whose record is not its.
+	if p.Container != nil {
+		t.Errorf("Container = %+v, for a container no record is of", *p.Container)
+	}
+	if row := browserRow(ss, nil); row.word != "running" || row.container != nil {
+		t.Errorf("the row is %q in %+v, want it running in no container recorded", row.word, row.container)
+	}
+	recorded := ss.Shared["xynolog-browser"]
+	recorded.ID = "xynolog-browser"
+	if p := BrowserTarget(ss, "", nil); p.State != "running" || p.Container != recorded {
+		t.Errorf("State = %q in %+v, want it running in the container recorded", p.State, p.Container)
+	}
+}
+
+// A container that merely has the recorded name, under another runtime than the
+// one recorded, is not the recorded one.
+func TestBrowserTargetTakesNoOtherRuntimesContainerForTheRecorded(t *testing.T) {
+	shim := t.TempDir()
+	harness.StandIn(t, shim, "docker", harness.Says{Out: "running", OnlyGiven: "xynolog-browser"})
+	t.Setenv("PATH", shim)
+	ss := &StackSet{Shared: map[string]*ServiceState{"xynolog-browser": {
+		Container: "xynolog-browser", ID: "xynolog-browser", Runtime: "container", Endpoint: harness.LiveOrigin(t),
+	}}}
+	if p := BrowserTarget(ss, "", nil); p.State != "running" || p.Container != nil {
+		t.Errorf("State = %q in %+v, want docker's running in no container recorded", p.State, p.Container)
+	}
 }
 
 // Precedence is flag → record, and the flag has to win or --browser-url could

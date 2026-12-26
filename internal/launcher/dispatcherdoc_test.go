@@ -65,10 +65,11 @@ func TestDispatcherDocumentStatesWhatThePlacementDecides(t *testing.T) {
 	if doc.LogLevel != api.LogLevelDebug || doc.LogFormat != api.LogFormatJson {
 		t.Errorf("log = %q %q, want the KnowledgeBase's level and JSON", doc.LogLevel, doc.LogFormat)
 	}
-	if doc.Timing.TickMs != 30_000 || doc.Timing.StaleRunningMs != 30*60_000 || doc.Timing.AckWaitMs != 30_000 ||
-		doc.Timing.RetentionMs != 24*60*60_000 || doc.Timing.RetentionSweepMs != 60*60_000 ||
-		doc.Timing.ProgressWriteIntervalMs != 5_000 || doc.Timing.BootDeadlineMs != 60_000 {
-		t.Errorf("timing = %+v, want the values a deployment runs with", doc.Timing)
+	if clocks := dispatcherTiming; doc.Timing.TickMs != clocks.tickMs || doc.Timing.StaleRunningMs != clocks.staleRunningMs ||
+		doc.Timing.AckWaitMs != clocks.ackWaitMs || doc.Timing.RetentionMs != clocks.retentionMs ||
+		doc.Timing.RetentionSweepMs != clocks.retentionSweepMs || doc.Timing.ProgressWriteIntervalMs != clocks.progressWriteIntervalMs ||
+		doc.Timing.BootDeadlineMs != clocks.bootDeadlineMs {
+		t.Errorf("timing = %+v, want %+v", doc.Timing, clocks)
 	}
 }
 

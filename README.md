@@ -164,14 +164,15 @@ xynolog stop
   every KB here whose documents name `ollama` with no address.
   When the launcher runs it as a container (`xynolog-ollama`, when none is
   installed on the machine), its record lives beside the stacks, as the
-  Browser's does, with its runtime, image, the address it is published at
+  Browser's does, with its runtime, image, memory, published address
   and the model cache it mounts; its port is never among a stack's claims,
   and the stack records the role it serves as `provided: shared`, served
   outside it. A
   start KEEPS a running one when it runs the image the start would and its
   record says it was started under this start's runtime, at the address
-  this start would publish it on, and on the model cache `--ollama-cache`
-  asks for, when it asks for one; it is restarted otherwise, and when no
+  this start would publish it on, with the memory this start would give it,
+  and on the model cache `--ollama-cache` asks for, when it asks for one;
+  it is restarted otherwise, and when no
   record names it. Kept or not, the start pulls the models its documents
   name that Ollama lacks. `xynolog start --service inference` always
   restarts it. `xynolog stop` stops it with the stack; `xynolog stop
@@ -206,8 +207,9 @@ xynolog stop
   `prometheus.yml`) in `shared/` in the state home, written only as
   their container (re)starts; their ports are never among a stack's claims.
   A start KEEPS a running one when it runs the image the start would, its
-  record says this start's runtime and address, and its config is what this
-  start would write; it is restarted otherwise, and when no record names it.
+  record says this start's runtime, address and memory, and its config is what
+  this start would write; it is restarted otherwise, and when no record
+  names it.
   The collector sends traces to Jaeger whenever Jaeger answers, so a start
   that brings Jaeger back restarts the collector into sending to it.
   `--no-observe` starts neither Jaeger nor Prometheus, and leaves running

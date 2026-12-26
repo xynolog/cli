@@ -53,8 +53,9 @@ type ServiceState struct {
 	// Ports: shared records only — the host ports its start required free,
 	// which a stop verifies released, as a stack's record holds its own.
 	Ports []int `json:"ports,omitempty"`
-	// Memory: the Browser's record only — the ceiling its document gave it,
-	// which with its image and endpoint decides whether a start keeps it.
+	// Memory: the ceiling a container the launcher runs was started with, as
+	// its run line has it. For a shared one it decides, with the image and
+	// the endpoint, whether a start keeps it.
 	Memory string `json:"memory,omitempty"`
 	// Cache: Ollama's record only — the model cache it mounts, a named volume
 	// or a host directory, which with its image, port and runtime decides
@@ -394,6 +395,36 @@ func forgetShared(name string) {
 	})
 }
 
+// forgetSharedContainer forgets which shared container ran as name; the next
+// runs under rt.
+func forgetSharedContainer(name, rt string) {
+	_ = exclusively(statePath(), func() {
+		ss := LoadStackSet()
+		if rec := ss.Shared[name]; rec != nil {
+			rec.forgetContainer()
+			rec.Runtime = rt
+			saveStackSet(ss)
+		}
+	})
+}
+
+// forgetContainer forgets the container of st's own that ran as name; whether
+// one did. A shared one has its record in the StackSet.
+func (st *StackState) forgetContainer(name string) bool {
+	for role, rec := range st.Services {
+		if rec.Container == name && rec.Provided == providedLauncher {
+			rec.forgetContainer()
+			st.Services[role] = rec
+			return true
+		}
+	}
+	return false
+}
+
+func (s *ServiceState) forgetContainer() {
+	s.ID, s.Image, s.Memory, s.StartedAt = "", "", "", time.Time{}
+}
+
 // signsInAtSharedIssuer: whether the stack's knowledge base signs in at the
 // shared issuer, as its start recorded it.
 func (st *StackState) signsInAtSharedIssuer() bool {
@@ -403,11 +434,12 @@ func (st *StackState) signsInAtSharedIssuer() bool {
 // recordService updates one service's entry and saves. provided says who
 // provides the role, and container which container does, when one the
 // launcher runs does; endpoint is the health probe status should use.
-func (st *StackState) recordService(role, container, id, image, provided, endpoint, driver string, models []servedModel) {
+func (st *StackState) recordService(role, container, id, image, memory, provided, endpoint, driver string, models []servedModel) {
 	st.Services[role] = ServiceState{
 		Container: container,
 		ID:        id,
 		Image:     image,
+		Memory:    memory,
 		Provided:  provided,
 		Endpoint:  endpoint,
 		Driver:    driver,

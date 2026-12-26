@@ -407,6 +407,15 @@ func ollamaRunArgs(e exposure, rp rolePlan, extra ...string) []string {
 	return append(a, rp.Image)
 }
 
+// memory: the ceiling this start runs role's container with, as its document
+// states it: one of Xynolog's services, or a daemon.
+func (p *launchPlan) memory(role string) string {
+	if ceiling, ours := p.Memory[role]; ours {
+		return ceiling
+	}
+	return p.Roles[role].Memory
+}
+
 // runs: whether this start runs role's container, asked of the roles the
 // launcher places by fiat — Xynolog's own services and the observability tier
 // — and never of a dependency role, whose presence has more answers than two

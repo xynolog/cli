@@ -35,7 +35,7 @@ var dispatcherTiming = struct {
 	ackWaitMs:               30_000,
 	retentionMs:             24 * 60 * 60_000,
 	retentionSweepMs:        60 * 60_000,
-	progressWriteIntervalMs: 5_000,
+	progressWriteIntervalMs: 1_000,
 	bootDeadlineMs:          60_000,
 }
 

@@ -7,6 +7,7 @@ package launcher
 import (
 	"net/url"
 	"strings"
+	"time"
 
 	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/api"
@@ -250,9 +251,25 @@ func serviceStatus(r statusRow, group api.ServiceGroup, counted bool, serves []s
 		s.State = "stopped"
 		s.ContainerState = stated(r.word)
 	}
+	if s.State == api.ServiceStatusStateRunning || s.State == api.ServiceStatusStateStopped {
+		s.Container = containerOf(r)
+	}
 	s.Probe = stated(r.probe)
 	s.Page = pageOf(r)
 	return s
+}
+
+// containerOf: the container r's service runs in, as the launcher recorded it
+// when it started it; nil with no record of one. Whatever records a memory
+// records the rest beside it. A record with none is of a service whose
+// container a start has replaced, or one an earlier launcher started.
+func containerOf(r statusRow) *api.ServiceContainer {
+	c := r.container
+	if c == nil || c.Memory == "" {
+		return nil
+	}
+	return &api.ServiceContainer{Name: c.Container, Image: api.Image(c.Image),
+		Memory: api.MemoryLimit(c.Memory), StartedAt: c.StartedAt.UTC().Format(time.RFC3339)}
 }
 
 // pageOf: the page a person opens of r's service — its descriptor's page, on

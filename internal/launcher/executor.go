@@ -523,6 +523,7 @@ func (x *liveExec) pull(img string) bool {
 }
 
 func (x *liveExec) runDetached(args []string) (string, bool) {
+	x.forgetContainer(args[slices.Index(args, "--name")+1])
 	argv, env := offCommandLine(withLogOpts(x.rt, args))
 	x.u.EchoCmd(x.rt, argv...)
 	id, err := runDetached(x.rt, env, argv...)
@@ -530,6 +531,16 @@ func (x *liveExec) runDetached(args []string) (string, bool) {
 		return "", false
 	}
 	return id, true
+}
+
+// forgetContainer forgets which container ran as name: the one this start is
+// about to run there is another, and is recorded once it answers, which it may
+// never do. What the service is, and where it is asked, stand.
+func (x *liveExec) forgetContainer(name string) {
+	if x.st != nil && x.st.forgetContainer(name) {
+		saveStack(x.st)
+	}
+	forgetSharedContainer(name, x.rt)
 }
 
 func (x *liveExec) waitHTTP(label, container, url string, seconds int) (time.Duration, bool) {
@@ -714,11 +725,11 @@ func (x *liveExec) record(role, id, image, provided, endpoint, driver string) {
 	if x.plan != nil {
 		models = x.plan.Roles[role].Models
 	}
-	container := ""
+	container, memory := "", ""
 	if provided == providedLauncher {
-		container = descriptorFor(role, driver).containerName(x.kb.key())
+		container, memory = descriptorFor(role, driver).containerName(x.kb.key()), x.plan.memory(role)
 	}
-	x.stack().recordService(role, container, id, image, provided, endpoint, driver, models)
+	x.stack().recordService(role, container, id, image, memory, provided, endpoint, driver, models)
 }
 
 func (x *liveExec) servedByShared(role, container, endpoint, driver string) {
@@ -726,7 +737,7 @@ func (x *liveExec) servedByShared(role, container, endpoint, driver string) {
 	if x.plan != nil {
 		models = x.plan.Roles[role].Models
 	}
-	x.stack().recordService(role, container, "", "", providedShared, endpoint, driver, models)
+	x.stack().recordService(role, container, "", "", "", providedShared, endpoint, driver, models)
 }
 
 // stack: the record this start writes to. A full start began it (initStack);

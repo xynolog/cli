@@ -1545,6 +1545,8 @@ type sharedRecords struct {
 		Runtime   string `json:"runtime"`
 		Endpoint  string `json:"endpoint"`
 		Cache     string `json:"cache"`
+		Memory    string `json:"memory"`
+		StartedAt string `json:"startedAt"`
 		Ports     []int  `json:"ports"`
 	} `json:"shared"`
 	Stacks map[string]struct {
@@ -1552,6 +1554,7 @@ type sharedRecords struct {
 		Services map[string]struct {
 			Container string `json:"container"`
 			ID        string `json:"id"`
+			Image     string `json:"image"`
 			Provided  string `json:"provided"`
 		} `json:"services"`
 	} `json:"stacks"`
