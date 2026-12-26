@@ -2,7 +2,6 @@
 # execute, in order. Values known only at runtime appear as <placeholders>.
 # preflight, before any secret is read: refused unless container answers within 10s, and each image built on this machine is here
 container system status
-# write <state-home>/stack/browser.yaml: the Browser's document, from the launcher's catalog
 # write <state-home>/stack/workers.yaml: the worker's document, from the launcher's catalog
 # probe: container run --rm busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e sh -c "ip route | awk '/default/{print $3}'" → <host-addr>
 # verify ghcr.io/xynolog/xynolog-gateway:latest: its build provenance, signed by publish-service-images.yml at a release tag (refs/tags/v…); then pull and run it by its digest
@@ -108,7 +107,7 @@ container run -d --name xynolog-keycloak --memory 1G -p <host-addr>:8080:8080 -e
 # client-credentials grant at http://<host-addr>:8080/realms/example.github.io-test-kb as xynolog-weaver — require flat `roles` holding ["xynolog-service"] and none of ["xynolog-worker"], `kind` "agent", and `aud` containing https://example.github.io/test-kb
 # client-credentials grant at http://<host-addr>:8080/realms/example.github.io-test-kb as xynolog-worker-local, by an assertion signed with the shared worker key (<worker-key-thumbprint>) — require flat `roles` holding ["xynolog-worker"] and none of ["xynolog-service"], `kind` "agent", and `aud` containing https://example.github.io/test-kb; warn without a `name`
 # device authorization at http://<host-addr>:8080/realms/example.github.io-test-kb as xynolog-cli — require the grant to be enabled for it
-# authorization request at http://<host-addr>:8080/realms/example.github.io-test-kb as xynolog-browser — require a redirect to http://localhost:3000/en/auth/callback
+# authorization request at http://<host-addr>:8080/realms/example.github.io-test-kb as xynolog-browser — warn unless it redirects to http://localhost:61234/callback and to http://127.0.0.1:61234/callback, on a port the realm does not name
 # the same request carrying NO code challenge — require it to be refused, so PKCE is enforced rather than merely offered
 # password grant at http://<host-addr>:8080/realms/example.github.io-test-kb as xynolog-browser and xynolog-cli, sending no credential — require both to refuse it
 # compare `exp - iat` on those tokens against the configured 300s — warn if the realm was created with another
@@ -170,14 +169,3 @@ container run -d --name xynolog-example.github.io-test-kb-smelter --memory 2G --
 # wait: http://<host-addr>:24101/health (30s)
 container run -d --name xynolog-example.github.io-test-kb-weaver --memory 2G --publish <host-addr>:24102:24102 --volume <config-stage>/weaver.json:/etc/xynolog/weaver.json:ro --env NEO4J_PASSWORD --env OTEL_EXPORTER_OTLP_ENDPOINT=http://<host-addr>:4318 --env XYNOLOG_OIDC_CLIENT_ID=xynolog-weaver --env XYNOLOG_OIDC_CLIENT_SECRET --env XYNOLOG_SUPERVISE=1 ghcr.io/xynolog/xynolog-weaver:latest@sha256:<verified>
 # wait: http://<host-addr>:24102/health (30s)
-# verify ghcr.io/xynolog/xynolog-browser:26.11.0: its build provenance, signed by publish-browser.yml at a release tag (refs/tags/v…); then pull and run it by its digest
-# browser: keep if running with image identity matching ghcr.io/xynolog/xynolog-browser:26.11.0@sha256:<verified>, recorded at http://localhost:3000 with 1G; else stop/rm + pull + run
-# (the Browser is not a stack member: xynolog stop --service browser stops it alone)
-# else:
-container stop xynolog-browser
-container rm xynolog-browser
-# require free port: 3000
-# require free port: 13000
-container image pull ghcr.io/xynolog/xynolog-browser:26.11.0@sha256:<verified>
-container run -d --name xynolog-browser --memory 1G --publish 127.0.0.1:3000:3000 --publish <host-addr>:13000:3000 -v <state-home>/discovery:/discovery:ro --env XYNOLOG_SUPERVISE=1 ghcr.io/xynolog/xynolog-browser:26.11.0@sha256:<verified>
-# wait: http://localhost:3000 (30s)

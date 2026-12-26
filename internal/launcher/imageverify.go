@@ -8,19 +8,9 @@ import (
 	"github.com/xynolog/cli/internal/launcher/provenance"
 )
 
-// xynologWorkflow: the workflow of xynolog/images that builds and
-// attests a service's image — the Browser's own, and one for every other.
-func xynologWorkflow(svc string) string {
-	if svc == "browser" {
-		return "publish-browser.yml"
-	}
-	return "publish-service-images.yml"
-}
-
-// xynologRelease: the release that builds a service's image.
-func xynologRelease(svc string) provenance.Release {
-	return provenance.Release{Repository: "xynolog/images", Workflow: xynologWorkflow(svc)}
-}
+// xynologRelease: the release that builds and attests every image of Xynolog's
+// own.
+var xynologRelease = provenance.Release{Repository: "xynolog/images", Workflow: "publish-service-images.yml"}
 
 // pinnedImage: img as it runs once verified, by the digest its attestation is
 // of, the tag kept for a reader. An image its document already pins is run
@@ -32,14 +22,13 @@ func pinnedImage(img, digest string) string {
 	return img + "@" + digest
 }
 
-// verifiedImage: svc's image img as it runs once its attestation is verified,
-// pinned by its digest. ok=false: refused, and said.
-func verifiedImage(u *UI, svc, img string) (string, bool) {
-	release := xynologRelease(svc)
-	digest, err := imageVerifier().Verify(img, release)
+// verifiedImage: img, an image of Xynolog's own, as it runs once its attestation
+// is verified, pinned by its digest. ok=false: refused, and said.
+func verifiedImage(u *UI, img string) (string, bool) {
+	digest, err := imageVerifier().Verify(img, xynologRelease)
 	if err != nil {
 		u.Fail("%s does not run: %v", img, err)
-		fmt.Fprintf(os.Stderr, "  An image of Xynolog's runs only when a release built it: %s, run at a release tag (refs/tags/v…).\n", release.Workflow)
+		fmt.Fprintf(os.Stderr, "  An image of Xynolog's runs only when a release built it: %s, run at a release tag (refs/tags/v…).\n", xynologRelease.Workflow)
 		fmt.Fprintln(os.Stderr, "  Name a released image in the document, or build it on this machine as :local, which runs unverified.")
 		return "", false
 	}
@@ -60,7 +49,7 @@ func verifyStackImages(x executor, fc flowCtx, svcs []string) bool {
 			local = append(local, img)
 			continue
 		}
-		pinned, ok := x.verifyImage(svc, img)
+		pinned, ok := x.verifyImage(img)
 		if !ok {
 			return false
 		}

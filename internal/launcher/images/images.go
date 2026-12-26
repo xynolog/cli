@@ -61,16 +61,16 @@ func HealthURL(root, service string) (string, error) {
 	}
 }
 
-// HealthPath is HealthURL's path, which is what a server matches on. "/" for
-// an image whose probe names no path (the Browser's).
+// HealthPath is HealthURL's path, which is what a server matches on. A URL that
+// names none is refused: a server answers its root whatever its state.
 func HealthPath(root, service string) (string, error) {
 	u, err := HealthURL(root, service)
 	if err != nil {
 		return "", err
 	}
-	_, rest, ok := strings.Cut(strings.TrimPrefix(u, "http://"), "/")
-	if !ok || rest == "" {
-		return "/", nil
+	_, path, _ := strings.Cut(strings.TrimPrefix(u, "http://"), "/")
+	if path == "" {
+		return "", fmt.Errorf("%s/Dockerfile declares the health URL %s, which names no route", service, u)
 	}
-	return "/" + rest, nil
+	return "/" + path, nil
 }

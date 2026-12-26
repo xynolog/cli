@@ -18,17 +18,7 @@ const imageRegistry = "ghcr.io/xynolog"
 // configFreeService: services that read no KB config — a start of them
 // alone needs neither a config nor a root.
 func configFreeService(svc string) bool {
-	return svc == "browser" || svc == "traces" || svc == "metrics" || svc == "collector"
-}
-
-// startReadsBrowserDocument: whether a start needs the Browser's document. A
-// start that runs the Browser reads it; one that runs the issuer creates a
-// realm that allows sign-in from the Browser's origin.
-func startReadsBrowserDocument(opts startOptions) bool {
-	if opts.listConfigs || opts.cleanOllama {
-		return false
-	}
-	return opts.includes("browser") || opts.includes("identity")
+	return svc == "traces" || svc == "metrics" || svc == "collector"
 }
 
 // includes: whether this start runs role. A start of the whole stack runs
@@ -83,10 +73,9 @@ type startOptions struct {
 var startUsage = fmt.Sprintf(`Usage: xynolog start [options]
 
 Start a local Xynolog stack — the services and daemons the knowledge base's
-.xynolog/stack/ documents describe, the Browser its own document describes
-(xynolog settings browser), and, for a knowledge base that names the shared
-issuer, the issuer its own document describes (xynolog settings issuer), with
-the knowledge base's realm in it — all in containers.
+.xynolog/stack/ documents describe, and, for a knowledge base that names the
+shared issuer, the issuer its own document describes (xynolog settings
+issuer), with the knowledge base's realm in it — all in containers.
 
 Options:
   --config <name>       The Inference document to use, .xynolog/stack/inference/
@@ -197,21 +186,8 @@ func Start(u *UI, args []string) int {
 		return 1
 	}
 	u = u.quieted(opts.quiet || opts.dryRun)
-	// The Browser's document is read before anything is stopped or started,
-	// so a start it refuses leaves the machine as it was.
-	var browser browserDocument
-	if startReadsBrowserDocument(opts) {
-		var ok bool
-		if browser, ok = readBrowserDocument(u, opts.dryRun); !ok {
-			return 1
-		}
-	}
 	if !opts.dryRun {
 		u.Stamp("xynolog start")
-		// Materialize the Browser discovery view before anything mounts it:
-		// a --service browser on a fresh machine would otherwise mount a
-		// directory nothing has created yet.
-		writeDiscovery(LoadStackSet())
 	}
 
 	// Codespace placement dispatches before anything local: no root
@@ -219,7 +195,7 @@ func Start(u *UI, args []string) int {
 	// preflight. Explicit --runtime codespace; or, implicitly, a bare start
 	// on a machine whose ONLY recorded stack(s) are codespaces.
 	if opts.platform == platformCodespace {
-		return startCodespace(u, opts, browser)
+		return startCodespace(u, opts)
 	}
 	if opts.runtime == "" {
 		ss := LoadStackSet()
@@ -256,7 +232,7 @@ func Start(u *UI, args []string) int {
 			// resolution itself lives in startCodespace's ladder.
 			u.Log("Using recorded stack's platform: %s %s", u.Bold("codespace"),
 				u.Dim("(per "+statePath()+" — "+cs[0].Codespace.Repo+")"))
-			return startCodespace(u, opts, browser)
+			return startCodespace(u, opts)
 		}
 	}
 
@@ -265,7 +241,7 @@ func Start(u *UI, args []string) int {
 	// anywhere. Only flows that read the config need a root at all, and for
 	// a full start and --service archivist that root must additionally be a
 	// git clone (requireGitClone, below). The config-free targets
-	// (configFreeService) run from anywhere: "just the browser" needs no
+	// (configFreeService) run from anywhere: "just the telemetry" needs no
 	// clone at all. Every other target is config-driven: infra roles need
 	// the config to know their OBLIGATION (provided / external /
 	// host-process / absent), so they need the KB root too.
@@ -399,7 +375,7 @@ func Start(u *UI, args []string) int {
 		}
 	} else {
 		var ok bool
-		if rt, ok = SelectRuntime(u, opts.runtime); !ok {
+		if rt, ok = selectRuntime(u, opts.runtime); !ok {
 			return 1
 		}
 		if rec := recordedRuntime(LoadStackSet(), kb.key()); rec != "" && rec != rt && !opts.dryRun {
@@ -422,20 +398,19 @@ func Start(u *UI, args []string) int {
 
 	u.Banner("Xynolog Local Gateway")
 	if rootNeeded {
-		// A KB must declare its identity to run. The launcher publishes a
-		// discovery document in which `did` is REQUIRED, so a KB with no
-		// site.domain cannot be represented in it — and the alternatives are
-		// worse than refusing: publishing nothing makes a running KB silently
-		// undiscoverable, and defaulting the domain would give every
-		// domain-less KB on the machine one fabricated, colliding identity.
-		// An address wearing a name is precisely the confusion this rule ends.
+		// A KB must declare its identity to run. What it runs is named by it —
+		// its containers, its state, its realm at the issuer, its index's
+		// collections, the signals it sends — and defaulting the domain would
+		// give every domain-less KB on the machine one fabricated, colliding
+		// identity. An address wearing a name is precisely the confusion this
+		// rule ends.
 		if ident == nil || ident.didWeb().IsZero() {
 			u.Fail("This knowledge base declares no did:web identity, so it cannot be started.")
 			fmt.Fprintf(os.Stderr, "  Declare it in %s:\n", filepath.Join(root, ".xynolog", projectFileYAML))
 			fmt.Fprintln(os.Stderr, "    site:")
 			fmt.Fprintln(os.Stderr, "      domain: \"owner.github.io:repo\"")
-			fmt.Fprintln(os.Stderr, "  It is the KB's permanent identity — the same string its event log and")
-			fmt.Fprintln(os.Stderr, "  the Browser join on — and it has no safe default.")
+			fmt.Fprintln(os.Stderr, "  It is the KB's permanent identity — the same string its event log")
+			fmt.Fprintln(os.Stderr, "  carries — and it has no safe default.")
 			return 1
 		}
 		if ident.SiteName != "" {
@@ -521,7 +496,7 @@ func Start(u *UI, args []string) int {
 		if opts.group.name == "" && !preflightRuntime(u, rt) {
 			return 1
 		}
-		if !preflightImages(u, rt, startImages(plan, browser, opts)) {
+		if !preflightImages(u, rt, startImages(plan, opts)) {
 			return 1
 		}
 	}
@@ -532,9 +507,9 @@ func Start(u *UI, args []string) int {
 
 	if opts.dryRun {
 		if opts.starts != nil {
-			renderServicePlan(rt, lan, kb, opts, userEnv, st, plan, browser)
+			renderServicePlan(rt, lan, kb, opts, userEnv, st, plan)
 		} else {
-			renderStartPlan(rt, lan, kb, opts, userEnv, st, plan, browser)
+			renderStartPlan(rt, lan, kb, opts, userEnv, st, plan)
 		}
 		return 0
 	}
@@ -547,7 +522,7 @@ func Start(u *UI, args []string) int {
 	var needs []portNeed
 	if opts.starts != nil {
 		for _, m := range opts.starts {
-			needs = append(needs, servicePortNeeds(m.role, plan, browser, exposure{rt: rt, lan: lan})...) // nil-plan-safe (browser, traces)
+			needs = append(needs, servicePortNeeds(m.role, plan, exposure{rt: rt, lan: lan})...) // nil-plan-safe (traces)
 		}
 	} else {
 		// The stack's, and the shared issuer's, which a full start (it always
@@ -577,9 +552,9 @@ func Start(u *UI, args []string) int {
 	// picks (auto-detect, the preferences themselves) record nothing.
 	code := 0
 	if opts.starts != nil {
-		code = runStartService(u, rt, lan, kb, opts, userEnv, st, plan, browser)
+		code = runStartService(u, rt, lan, kb, opts, userEnv, st, plan)
 	} else {
-		code = runStart(u, rt, lan, kb, opts, userEnv, st, plan, browser)
+		code = runStart(u, rt, lan, kb, opts, userEnv, st, plan)
 	}
 	if code == 0 {
 		if opts.configSet {
@@ -739,12 +714,8 @@ func resolveUserEnv(u *UI, vars []string, dryRun bool, serving workerServing, ow
 // lan`, else empty. A full start reads the address afresh (D3a); a start of
 // some services takes the one its running stack was started with, since every
 // document that stack staged names it, and refuses a setting the running
-// stack was not started with. lan is built for Apple container alone. The
-// Browser never answers the network, so a start of it alone reads nothing.
+// stack was not started with. lan is built for Apple container alone.
 func startNetwork(u *UI, rt string, kb kbRoot, opts startOptions) (string, bool) {
-	if opts.starts != nil && slices.Equal(memberRoles(opts.starts), []string{"browser"}) {
-		return "", true
-	}
 	lan := networkSetting() == networkLAN
 	if rec := localStack(LoadStackSet(), kb.key()); opts.starts != nil && rec != nil && !opts.dryRun {
 		if (rec.LanAddr != "") != lan {
@@ -784,7 +755,7 @@ func printLANReach(u *UI, lan string, plan *launchPlan, e exposure) {
 		fmt.Printf("  Issuer             %s   %s\n", identityEndpoint(rp, e), u.Dim("(through the issuer proxy, which passes the realms of the knowledge bases running here alone)"))
 	}
 	fmt.Printf("  %s\n", u.Dim("Plain HTTP: passwords at sign-in and every token cross the network unencrypted."))
-	fmt.Printf("  %s\n", u.Dim("Another machine runs its own Browser and adds this knowledge base at the address above."))
+	fmt.Printf("  %s\n", u.Dim("A client on another machine is given the knowledge base's address, and learns the issuer's from it."))
 }
 
 // printConfigNames: the Inference documents the knowledge base at root holds,
@@ -1130,23 +1101,6 @@ func weaverArgs(key string, stage string, e exposure, port int, clientSecret, im
 	return append(a, img)
 }
 
-// browserArgs: the Browser runs the image, with the memory, its document
-// names, and is published on its document's port. Its server listens on the
-// catalog's port inside its container, whichever host port publishes it.
-func browserArgs(e exposure, doc browserDocument, img string) []string {
-	a := []string{"run", "-d", "--name", sharedContainer("browser"), // no --rm: see providedRunArgs
-		"--memory", string(doc.spec.Resources.Limits.Memory)}
-	a = append(a, e.publish("--publish", "browser", doc.spec.Port, xynologDescriptor("browser").defaultPort)...)
-	// The Browser's KB-discovery view: a read-only DIRECTORY mount (Apple
-	// container cannot single-file mount), which the Browser image's server
-	// serves under /discovery.
-	if dir := StateDir(); dir != "" {
-		a = append(a, "-v", filepath.Join(dir, "discovery")+":/discovery:ro")
-	}
-	a = append(a, superviseEnv()...)
-	return append(a, img)
-}
-
 func otelArgs(addr string) []string {
 	return []string{"--env", "OTEL_EXPORTER_OTLP_ENDPOINT=http://" + addr + ":4318"}
 }
@@ -1175,19 +1129,19 @@ var sidecarSpecs = []sidecarSpec{
 
 // runStart: the live full start — flowFullStart with liveExec, plus the
 // live-only bookends (timing stamp, summary table).
-func runStart(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan, browser browserDocument) int {
+func runStart(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan) int {
 	t0 := time.Now()
 	// The memory preflight is a LIVE-ONLY bookend, like the timing stamp:
 	// dry-run output must stay machine-independent (host RAM in a golden
 	// would churn per machine), and the per-container ceilings are already
 	// visible in every dry-run argv line.
 	if rt == "container" {
-		if w := memoryBudgetWarning(startCeilingsGB(plan, browser, opts), hostMemGB()); w != "" {
+		if w := memoryBudgetWarning(startCeilingsGB(plan, opts), hostMemGB()); w != "" {
 			u.Warn("%s", w)
 		}
 	}
 	x := &liveExec{u: u, rt: rt, kb: kb, plan: plan, lan: lan}
-	if code := flowFullStart(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, browser: browser}); code != 0 {
+	if code := flowFullStart(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv}); code != 0 {
 		return code
 	}
 
@@ -1201,8 +1155,7 @@ func runStart(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEnv []str
 	fmt.Println()
 	fmt.Printf("%s  %s\n", u.Wrap(AnsiBold+AnsiGreen, "🚀 Xynolog stack is up"), u.Dim("("+took(time.Since(t0))+")"))
 	fmt.Println()
-	fmt.Printf("  Xynolog Browser    %s\n", u.Bold(browser.endpoint()))
-	fmt.Printf("  Xynolog KB         http://localhost:%d\n", plan.GatewayPort)
+	fmt.Printf("  Xynolog KB         %s\n", u.Bold(fmt.Sprintf("http://localhost:%d", plan.GatewayPort)))
 	neo4jLogin := ""
 	if g := plan.Roles["graph"]; g.Presence == presenceLauncher {
 		// The password is the launcher's: say where it is kept, never print
@@ -1231,6 +1184,7 @@ func runStart(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEnv []str
 	}
 	fmt.Println()
 	fmt.Printf("  Add a user:    %s\n", u.Bold(useraddHint("")))
+	fmt.Printf("  Sign in:       %s\n", u.Bold("xynolog login"))
 	fmt.Printf("  Check health:  %s\n", u.Bold("xynolog status"))
 	fmt.Printf("  Follow logs:   %s\n", u.Bold("xynolog logs"))
 	fmt.Printf("  Stop stack:    %s\n", u.Bold("xynolog stop"))
@@ -1302,7 +1256,7 @@ const (
 )
 
 // identityHostName: the issuer's host under Docker and Podman. An issuer is ONE URL — a token's `iss` is the URL it was requested
-// from, and the gateway verifies it — so the laptop's Browser and every
+// from, and the gateway verifies it — so the laptop's web browser and every
 // container must reach it by the same name. `*.localhost` is loopback on the
 // laptop (RFC 6761: its resolver and every browser answer 127.0.0.1, where
 // Keycloak's port is published), and `--add-host …:host-gateway` makes it the
@@ -1311,7 +1265,7 @@ const identityHostName = "keycloak.localhost"
 
 // identityHost: KEYCLOAK_HOST. Under Apple container, the host address itself:
 // its bridge address is the laptop's own. Under Docker and Podman,
-// identityHostName whatever the probe answered — the Browser is never promised
+// identityHostName whatever the probe answered — a web browser is never promised
 // the host address there: the alias resolves only inside containers, and in
 // docker-in-docker (a codespace) the probe falls back to a bridge gateway on
 // another machine (172.17.0.1).

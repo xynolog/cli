@@ -22,12 +22,10 @@ const (
 )
 
 // The documents that belong to no knowledge base are kept in the launcher's
-// state home, in StateHomeDir: the Browser's, as BrowserFile, the worker's, as
-// WorkerPoolFile, the issuer's, as IssuerFile, and the vector store's, as
-// VectorStoreFile.
+// state home, in StateHomeDir: the worker's, as WorkerPoolFile, the issuer's,
+// as IssuerFile, and the vector store's, as VectorStoreFile.
 const (
 	StateHomeDir    = "stack"
-	BrowserFile     = "browser.yaml"
 	WorkerPoolFile  = "workers.yaml"
 	IssuerFile      = "issuer.yaml"
 	VectorStoreFile = "vectors.yaml"

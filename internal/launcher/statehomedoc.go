@@ -1,8 +1,8 @@
 package launcher
 
 // statehomedoc.go — the documents of what serves every knowledge base on a
-// machine: the Browser's (browserdoc.go), the worker's (workerpooldoc.go) and
-// the issuer's (issuerdoc.go).
+// machine: the worker's (workerpooldoc.go), the issuer's (issuerdoc.go) and
+// the vector store's (vectorsdoc.go).
 // Each belongs to no knowledge base, so it is kept in the launcher's state
 // home, not in a knowledge base's repository. The first command that needs
 // one and finds none writes it from the launcher's catalog and says where;

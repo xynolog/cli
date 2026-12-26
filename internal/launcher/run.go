@@ -128,7 +128,7 @@ func hostAddress(u *UI, rt string) (string, bool) {
 // ok=false: refused, and said.
 func runRuntime(u *UI, key, named string) (string, bool) {
 	if named != "" {
-		return SelectRuntime(u, named)
+		return selectRuntime(u, named)
 	}
 	ss := LoadStackSet()
 	if ss.refuseUnreadable(u) {
@@ -375,7 +375,7 @@ func runService(ctx context.Context, u *UI, spec runSpec, sink runSink) (runEnde
 		return runEnded{}, false
 	}
 	if !locallyBuilt(image) {
-		if image, ok = verifiedImage(u, spec.service, image); !ok {
+		if image, ok = verifiedImage(u, image); !ok {
 			return runEnded{}, false
 		}
 	}

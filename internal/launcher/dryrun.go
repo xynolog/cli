@@ -20,12 +20,9 @@ func renderCmd(rt string, args ...string) string {
 }
 
 // stateHomeDocumentWrites: the dry run's account of the state home's
-// documents a start writes first, from the launcher's catalog, where there
-// are none: the Browser's, and the worker's when the plan runs one.
-func (x *planExec) stateHomeDocumentWrites(browser browserDocument, plan *launchPlan) {
-	if browser.fromCatalog {
-		x.c("write %s: the Browser's document, from the launcher's catalog", browser.path)
-	}
+// document a start writes first, from the launcher's catalog, where there is
+// none: the worker's, when the plan runs one.
+func (x *planExec) stateHomeDocumentWrites(plan *launchPlan) {
 	if plan != nil && plan.Worker.fromCatalog {
 		x.c("write %s: the worker's document, from the launcher's catalog", plan.Worker.path)
 	}
@@ -37,13 +34,13 @@ func (x *planExec) stateHomeDocumentWrites(browser browserDocument, plan *launch
 // root: paths derivable at plan time (the per-root state dir) print as
 // truth; the kb mount still renders "<kb-root>" via val(), the seam for
 // values the flow treats as runtime-scoped.
-func renderStartPlan(rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan, browser browserDocument) {
+func renderStartPlan(rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan) {
 	x := &planExec{rt: rt, lan: lan, kb: kb}
 	x.c("xynolog start --dry-run — the exact runtime commands a real run would")
 	x.c("execute, in order. Values known only at runtime appear as <placeholders>.")
-	x.preflight(startImages(plan, browser, opts))
-	x.stateHomeDocumentWrites(browser, plan)
-	flowFullStart(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, browser: browser})
+	x.preflight(startImages(plan, opts))
+	x.stateHomeDocumentWrites(plan)
+	flowFullStart(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv})
 	if lan != "" {
 		x.c("network lan: the gateway answers the network at %s:%d, over plain HTTP", lan, plan.GatewayPort)
 		if rp := plan.Roles["identity"]; rp.Presence == presenceLauncher {

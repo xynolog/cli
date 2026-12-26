@@ -35,7 +35,7 @@ func TestAReleaseIsRefusedForWhatItIsNot(t *testing.T) {
 		otherImage bool
 		signer     signer
 	}{
-		{"another workflow's release", false, signerOf(xynolog("publish-browser.yml"))},
+		{"another workflow's release", false, signerOf(xynolog("ci-images.yml"))},
 		{"another repository's release", false, signerOf(Release{Repository: "someone/xynolog", Workflow: "publish-service-images.yml"})},
 		{"another image's digest", true, release},
 		{"another issuer", false, signer{issuer: "https://accounts.google.com", identity: release.identity, what: "Google's"}},
@@ -58,8 +58,8 @@ func TestAReleaseIsRefusedForWhatItIsNot(t *testing.T) {
 // built; the Refuser refuses a release's too.
 func TestNoVerifierAcceptsWhatNoReleaseBuilt(t *testing.T) {
 	for name, v := range map[string]Verifier{"sigstore": sigstoreVerifier{released(t)}, "refuser": Refuser{}} {
-		if digest, err := v.Verify(gatewayImage, xynolog("publish-browser.yml")); err == nil {
-			t.Errorf("%s verified the services' image as the Browser's release: %s", name, digest)
+		if digest, err := v.Verify(gatewayImage, xynolog("ci-images.yml")); err == nil {
+			t.Errorf("%s verified the services' image as another workflow's release: %s", name, digest)
 		}
 	}
 	if _, err := (Refuser{}).Verify(gatewayImage, xynolog("publish-service-images.yml")); !errors.Is(err, ErrUnverifiable) {

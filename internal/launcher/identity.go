@@ -157,8 +157,7 @@ func sharedKeycloakAdmin(u *UI, ss *StackSet) (base, password, source string, ok
 // secretClients: the realm's view of `stackServices`, every one of which
 // proves itself with a secret — every process that PRESENTS a token to
 // another Xynolog service, and so needs an account, but the shared worker,
-// which proves itself with the worker key (workerkey.go). The Browser
-// presents none: it is a viewer, and the only one of ours without an account.
+// which proves itself with the worker key (workerkey.go).
 //
 // The gateway is among them. "It verifies tokens, it never presents one" is
 // true of the agent exchange and false in general: the gateway dials the
@@ -364,14 +363,20 @@ func natsConfString(text string) string {
 // second copy for sync would be a mirror of the realm document, and the
 // loopback rule below is exactly the kind of detail a second copy loses.
 //
-// The Browser is registered at loopback alone. A person on another machine
-// runs their own Browser, at their own loopback, which these entries match
-// too (LOCAL-ONLY-STACK D3): no Browser is ever reached at a network address.
-func browserClient(audience string, browserPort int) map[string]any {
-	c := publicClient(xynolog.BrowserClientID, "Xynolog Browser", audience)
+// browserClient is what an application signs a person in as, through their web
+// browser. It is registered at loopback alone. A person on another machine
+// runs the application there, and its sign-in comes back at that machine's own
+// loopback, which these entries match too (LOCAL-ONLY-STACK D3): no sign-in
+// ever comes back to a network address.
+//
+// Its web origins are none, and stated: the application redeems its code
+// itself, and no page does. Keycloak derives them from the redirect URIs for a
+// client that leaves them out.
+func browserClient(audience string) map[string]any {
+	c := publicClient(xynolog.BrowserClientID, "Xynolog", audience)
 	c["standardFlowEnabled"] = true
 	c["redirectUris"] = loopbackRedirectUris()
-	c["webOrigins"] = loopbackWebOrigins(browserPort)
+	c["webOrigins"] = []string{}
 	c["attributes"] = map[string]string{
 		"pkce.code.challenge.method": "S256",
 		"post.logout.redirect.uris":  "+",
@@ -379,47 +384,19 @@ func browserClient(audience string, browserPort int) map[string]any {
 	return c
 }
 
-// loopbackWebOrigins: the Browser's CORS origins. They carry the PORT, which is
-// the opposite of what its redirect URIs do — and deliberately so.
-//
-// The two are matched by different rules. A redirect URI is matched under RFC
-// 8252 §7.3, where a portless loopback entry accepts any port. A web origin is
-// matched EXACTLY: Keycloak compares the request's `Origin` header against this
-// list verbatim, and an origin that is not in it gets 403 `Invalid origin` with
-// no `Access-Control-Allow-Origin` header at all.
-//
-// That is why `webOrigins: ["+"]` — "derive these from the redirect URIs" — is
-// wrong here. It couples the two, so making the loopback redirects portless
-// (which the redirect leg needs) silently reduces the CORS set to
-// `http://localhost` on port 80, and the Browser's real origin is in no set at
-// all. The SPA does its PKCE token exchange client-side, cross-origin to the
-// issuer, so that POST is rejected and sign-in dies as `error=Verification`.
-//
-// The port is the one the Browser's document names, so editing it moves the
-// origin. A realm is created once and pins the port it was created with; `xynolog
-// identity sync` adds the document's when absent, which is what makes a move
-// repairable. It removes nothing: an origin somebody added is theirs.
-func loopbackWebOrigins(browserPort int) []string {
-	return []string{
-		fmt.Sprintf("http://localhost:%d", browserPort),
-		fmt.Sprintf("http://127.0.0.1:%d", browserPort),
-	}
-}
-
-// loopbackRedirectUris: the Browser's redirect URIs. They carry NO PORT, which
-// is what makes any port match.
+// loopbackRedirectUris: where a sign-in comes back to an application, on the
+// person's own machine. They carry NO PORT, which is what makes any port match.
 //
 // RFC 8252 §7.3 requires an authorization server to accept any port on a
 // loopback redirect, because only software already on the user's machine can
 // bind one — the port carries no security meaning there. Keycloak honours
-// that rule, but only when the registered URI omits the port: pinning
-// `localhost:3000` opts back out of it, and a Browser document naming another
-// port then produces a healthy stack nobody can sign in to.
+// that rule, but only when the registered URI omits the port: pinning one opts
+// back out of it, and an application that listens on whatever port is free then
+// meets a healthy stack it can sign nobody in to.
 //
-// This rule governs the REDIRECT leg only; loopbackWebOrigins states the
-// opposite for CORS origins and says why. `xynolog identity sync` adds these
-// when absent rather than replacing the list: removing nothing is what makes
-// sync safe to run against a realm someone has customised.
+// `xynolog identity sync` adds these when absent rather than replacing the
+// list: removing nothing is what makes sync safe to run against a realm someone
+// has customised.
 func loopbackRedirectUris() []string {
 	return []string{"http://localhost/*", "http://127.0.0.1/*"}
 }
@@ -434,7 +411,7 @@ func cliClient(audience string) map[string]any {
 }
 
 // keycloakRealmJSON renders the realm a start creates when Keycloak does not
-// hold it (ensureRealm): the realm itself, two public clients — the Browser's
+// hold it (ensureRealm): the realm itself, two public clients — an application's
 // (authorization code with PKCE) and the launcher's (the device grant) — and a
 // service account for each of secretClients and for the shared worker, every
 // one with an audience mapper that stamps audience, the KB's resource
@@ -443,10 +420,10 @@ func cliClient(audience string) map[string]any {
 // A realm Keycloak holds is not created again, so one that predates a change to
 // this function keeps the settings it was created with, but for its accounts:
 // every start brings those up to date (reconcileAccounts). `xynolog identity
-// sync` reconciles the redirect URIs, the web origins, the implicit flow and
-// the lifetime too, and the rest is a console or admin-API job.
-func keycloakRealmJSON(realm, audience string, browserPort, accessTokenLifespan int, accounts realmAccounts) []byte {
-	browser := browserClient(audience, browserPort)
+// sync` reconciles the redirect URIs, the implicit flow and the lifetime too,
+// and the rest is a console or admin-API job.
+func keycloakRealmJSON(realm, audience string, accessTokenLifespan int, accounts realmAccounts) []byte {
+	browser := browserClient(audience)
 	cli := cliClient(audience)
 	clients := []map[string]any{browser, cli}
 	// Ordered by `secretClients`, not by map iteration: the rendered document
@@ -484,7 +461,7 @@ func keycloakRealmJSON(realm, audience string, browserPort, accessTokenLifespan 
 // `firstName` and `lastName` are required, so a person an administrator created
 // an account for NAMES THEMSELVES at first login — Keycloak collects both before
 // it lets them through. That is deliberate: Keycloak composes the `name` claim
-// from these two — the display name the gateway carries and the Browser shows.
+// from these two — the display name the gateway carries and an application shows.
 // Identity is the DID, built from the claim spec.issuer.subjectClaim names; a name
 // never is. The alternative is an administrator typing one string that
 // something then has to split, and splitting a display name on a space gets

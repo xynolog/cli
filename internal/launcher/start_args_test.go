@@ -28,8 +28,6 @@ func TestParseStartDefaults(t *testing.T) {
 }
 
 func TestParseStartReadsValues(t *testing.T) {
-	// No --port here: it applies to --service browser alone, which the refusal
-	// table below pins. Written otherwise first, and the parser was right.
 	opts, _, msg := parseStart([]string{"--config", "cloud", "--service", "gateway", "--runtime", "docker"})
 	if msg != "" {
 		t.Fatalf("refused a valid command line: %s", msg)
@@ -92,7 +90,6 @@ func TestParseStartRefusals(t *testing.T) {
 	}{
 		{"missing value", []string{"--config"}, "Missing value for --config"},
 		{"unknown flag", []string{"--nope"}, "Unknown argument: --nope"},
-		{"port, which the Browser's document says", []string{"--service", "browser", "--port", "3001"}, "Unknown argument: --port"},
 		{"bad ollama cache", []string{"--ollama-cache", "nfs"}, "Unknown --ollama-cache"},
 		{"unknown service", []string{"--service", "nosuch"}, "Unknown --service"},
 

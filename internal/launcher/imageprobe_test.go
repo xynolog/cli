@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
@@ -24,26 +23,15 @@ func TestLauncherProbesWhatTheImageDeclares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(role, want string) {
-		t.Helper()
-		if got := healthEndpoint(role, driverXynolog, nil, exposure{}); got != want {
-			t.Errorf("%s: the launcher probes %s, the image declares %s — one of them is wrong and only the image is running",
-				role, got, want)
-		}
-	}
 	for _, role := range stackServices {
-		u, err := images.HealthURL(root, role)
+		declared, err := images.HealthURL(root, role)
 		if err != nil {
 			t.Errorf("%v", err)
 			continue
 		}
-		check(role, u)
+		if got := healthEndpoint(role, driverXynolog, nil, exposure{}); got != declared {
+			t.Errorf("%s: the launcher probes %s, the image declares %s — one of them is wrong and only the image is running",
+				role, got, declared)
+		}
 	}
-	// The Browser is not a stack service, so it is not in stackServices. Its
-	// image declares a bare root path; the launcher probes the same origin.
-	u, err := images.HealthURL(root, "browser")
-	if err != nil {
-		t.Fatalf("%v", err)
-	}
-	check("browser", strings.TrimSuffix(u, "/"))
 }

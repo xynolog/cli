@@ -219,116 +219,38 @@ func (f publicClientFinding) String() string {
 	return s
 }
 
-// browserRedirect: the loopback callback the browser client must accept, on
-// the port the Browser's document names. Any port would do — the realm matches
-// this as a string and nothing listens on it during the probe — but the one
-// the Browser is published on is the honest choice.
-func browserRedirect(port int) string {
-	return fmt.Sprintf("http://localhost:%d/en/auth/callback", port)
+// loopbackCallbacks: a callback under each of loopbackRedirectUris, on a port no
+// realm names, since an application listens on whatever port is free. The realm
+// matches these as strings, and nothing listens on them during the probe.
+func loopbackCallbacks() []string {
+	var callbacks []string
+	for _, uri := range loopbackRedirectUris() {
+		callbacks = append(callbacks, strings.TrimSuffix(uri, "/*")+":61234/callback")
+	}
+	return callbacks
 }
 
-// The two response types these probes ask for. `code` is the flow the Browser
-// must use; `token` is the one it must not be offered.
+// The two response types these probes ask for. `code` is the flow an
+// application must use; `token` is the one it must not be offered.
 const (
 	responseCode  = "code"
 	responseToken = "token"
 )
 
-// probeRedirectOtherPort: the same callback on a port no Browser is published
-// on here. A realm that registers loopback WITHOUT a port (RFC 8252 §7.3, which
-// is what keycloakRealmJSON writes) accepts this; one that pins a port does
-// not. So a rejection here dates the realm rather than condemning it.
-const probeRedirectOtherPort = "http://localhost:61234/en/auth/callback"
-
-// verifyBrowserOrigin: will this realm let the Browser COMPLETE a sign-in?
-//
-// The redirect probe of verifyPublicClients asks the other half — whether the
-// realm will send a person back to the Browser — and a realm can pass that and
-// still refuse this.
-// They are different matches against different lists. A redirect URI is matched
-// under RFC 8252 §7.3, where a portless loopback entry takes any port; a web
-// origin is matched EXACTLY. So registering the loopback redirects portlessly
-// (correct, and what lets the Browser's document name any port) reduces a `webOrigins: ["+"]` client's
-// CORS set to `http://localhost` on port 80, and the Browser's real origin is
-// in no set at all.
-//
-// That matters because the Browser is a static SPA doing its PKCE exchange
-// CLIENT-side: the POST to the token endpoint is cross-origin, so the realm has
-// to answer it with `Access-Control-Allow-Origin`. When it does not, the
-// exchange dies in the browser as an opaque `error=Verification` page, after a
-// redirect that worked perfectly.
-//
-// Credential-free, like its sibling: the code and verifier are throwaway, and
-// the realm's own rejection of them is NOT the subject. Only the CORS header
-// is read. A 403 `Invalid origin` carries none, which is the finding.
-//
-// Reports a finding ONLY on a positive answer — a realm that was asked and
-// declined. An unreachable issuer, a discovery document naming no token
-// endpoint, a transport error: all "cannot tell", and cannot tell must not
-// block a start.
-func verifyBrowserOrigin(issuerBase string, port int) (publicClientFinding, bool) {
-	eps, err := discoverEndpoints(issuerBase)
-	if err != nil || eps.token == "" {
-		return publicClientFinding{}, false
-	}
-	origin := fmt.Sprintf("http://localhost:%d", port)
-	allowed, err := tokenOriginProbe(eps.token, xynolog.BrowserClientID, origin)
-	if err != nil || allowed == origin {
-		return publicClientFinding{}, false // unreachable, or the origin is allowed
-	}
-	return publicClientFinding{
-		clientID: xynolog.BrowserClientID,
-		reason:   fmt.Sprintf("the realm will not accept a token exchange from %s (no Access-Control-Allow-Origin)", origin),
-		fix:      fmt.Sprintf("its web origins do not name the Browser's origin — a realm created before this was fixed derives them from the portless loopback redirects, which drops the port. Run `xynolog identity sync`; sign-in at %s would fail after a redirect that worked", origin),
-	}, true
-}
-
-// tokenOriginProbe POSTs an authorization-code exchange to the token endpoint
-// as `clientID`, carrying `origin` in the Origin header, and returns whatever
-// `Access-Control-Allow-Origin` comes back.
-//
-// The code and verifier are invented, and that is what makes this both safe and
-// sufficient: CORS is decided from the Origin header before the grant's
-// contents are ever considered, so the realm answers the origin question
-// whether or not it goes on to reject the code. Nothing is redeemed and nothing
-// is left pending at the issuer.
-func tokenOriginProbe(tokenEndpoint, clientID, origin string) (string, error) {
-	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"client_id":     {clientID},
-		"code":          {"xynolog-preflight-probe"},
-		"code_verifier": {"xynolog-preflight-probe-verifier"},
-		"redirect_uri":  {origin + "/en/auth/callback"},
-	}
-	req, err := http.NewRequest(http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("origin probe could not be built: %v", err)
-	}
-	req.Header.Set("content-type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", origin)
-	resp, err := preflightHTTP.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("origin probe failed: %v", err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	return resp.Header.Get("Access-Control-Allow-Origin"), nil
-}
-
 // verifyPublicClients proves the two clients PEOPLE authenticate through.
 //
 // verifyServiceAccounts covers the six machine identities and says nothing about
 // whether anyone can log in: a realm missing `xynolog-browser` passes it and
-// starts a stack nobody can reach. These clients are public — no secret, so no
-// client-credentials grant to run — and are instead probed on the very endpoints
-// a real sign-in uses, with no credential involved.
+// starts a stack no application can sign a person in to. These clients are
+// public — no secret, so no client-credentials grant to run — and are instead
+// probed on the very endpoints a real sign-in uses, with no credential involved.
 //
 // Existence is decided by the DEVICE endpoint for both, because it answers JSON
 // with documented OAuth error codes: `invalid_client` means the realm has no
 // such client, while a client that exists but may not use the grant is refused
 // as `unauthorized_client`. That distinction is unavailable from the
 // authorization endpoint, which renders an HTML error page for either.
-func verifyPublicClients(issuerBase string, browserPort int) []publicClientFinding {
+func verifyPublicClients(issuerBase string) []publicClientFinding {
 	eps, err := discoverEndpoints(issuerBase)
 	if err != nil {
 		return []publicClientFinding{{
@@ -379,7 +301,7 @@ func verifyPublicClients(issuerBase string, browserPort int) []publicClientFindi
 			findings = append(findings, publicClientFinding{
 				clientID: xynolog.BrowserClientID,
 				reason:   "the realm has no such client",
-				fix:      "a realm created before this client existed will not have it; nobody can sign in from a browser",
+				fix:      "a realm created before this client existed will not have it; no application could sign a person in",
 			})
 		}
 	}
@@ -388,32 +310,27 @@ func verifyPublicClients(issuerBase string, browserPort int) []publicClientFindi
 		findings = append(findings, publicClientFinding{
 			clientID: xynolog.BrowserClientID,
 			reason:   "the issuer publishes no authorization_endpoint",
-			fix:      "nobody could sign in from a browser against this issuer",
+			fix:      "no application could sign a person in at this issuer",
 		})
 	} else if browserExists {
-		probeRedirect := browserRedirect(browserPort)
-		if code, err := authorizationProbe(eps.authorization, xynolog.BrowserClientID, probeRedirect, responseCode, withPKCE); err != nil {
+		accepted, refused, err := probeCallbacks(eps.authorization)
+		if err != nil {
 			findings = append(findings, publicClientFinding{clientID: xynolog.BrowserClientID, reason: err.Error()})
-		} else if code != http.StatusOK {
+		}
+		if len(refused) > 0 {
+			// A warning: `xynolog login` signs a person in with no redirect.
+			unknown := ""
+			if accepted == "" {
+				unknown = ", so whether it allows the implicit flow and requires PKCE cannot be asked"
+			}
 			findings = append(findings, publicClientFinding{
 				clientID: xynolog.BrowserClientID,
-				reason:   fmt.Sprintf("the realm will not redirect to %s (HTTP %d)", probeRedirect, code),
-				fix:      "its registered redirect URIs do not cover the Browser; sign-in would fail at the issuer",
+				warnOnly: true,
+				reason:   "the realm will not redirect to " + strings.Join(refused, " or to ") + unknown,
+				fix:      "an application takes the answer to a sign-in at a loopback address, on whatever port is free (RFC 8252 §7.3), and could sign nobody in there. Run `xynolog identity sync`, or register " + strings.Join(loopbackRedirectUris(), " and ") + " on the client",
 			})
-		} else {
-			if code, err := authorizationProbe(eps.authorization, xynolog.BrowserClientID, probeRedirectOtherPort, responseCode, withPKCE); err == nil && code != http.StatusOK {
-				findings = append(findings, publicClientFinding{
-					clientID: xynolog.BrowserClientID,
-					warnOnly: true,
-					reason:   fmt.Sprintf("the realm pins the Browser to a port: it redirects to %s and to no other", probeRedirect),
-					fix:      "another port in the Browser's document will not work: this realm predates the portless loopback redirect (RFC 8252 §7.3). Run `xynolog identity sync`, or add `http://localhost/*` to the client",
-				})
-			}
-			// PKCE must be REQUIRED, not merely supported. A realm that
-			// enforces it answers an authorization request carrying no code
-			// challenge with an error; one that does not serves the login page,
-			// and the code flow is then interceptable for a public client that
-			// holds no secret.
+		}
+		if accepted != "" {
 			// The IMPLICIT flow returns the access token in the redirect
 			// FRAGMENT, where browser history and any script on the page can
 			// read it. A realm with it disabled refuses `response_type=token`
@@ -421,22 +338,19 @@ func verifyPublicClients(issuerBase string, browserPort int) []publicClientFindi
 			// than a warning: its neighbours here describe a realm that is
 			// merely behind, while this one is a live way to leak a bearer
 			// token, and a stack that starts is a stack that leaks it.
-			if code, err := authorizationProbe(eps.authorization, xynolog.BrowserClientID, probeRedirect, responseToken, withoutPKCE); err == nil && code == http.StatusOK {
+			if code, err := authorizationProbe(eps.authorization, xynolog.BrowserClientID, accepted, responseToken, withoutPKCE); err == nil && code == http.StatusOK {
 				findings = append(findings, publicClientFinding{
 					clientID: xynolog.BrowserClientID,
 					reason:   "the realm allows the IMPLICIT flow — an authorization request with response_type=token is accepted",
 					fix:      "set `implicitFlowEnabled` to false on this client; the access token would come back in a redirect fragment rather than through the code exchange",
 				})
 			}
-			// The TOKEN leg, after the redirect leg above passed. A realm can
-			// redirect a person back to the Browser and still refuse the
-			// exchange that follows, because CORS origins are matched exactly
-			// where redirect URIs are not — and the realm that does both is the
-			// only one anybody can actually sign in to.
-			if f, bad := verifyBrowserOrigin(issuerBase, browserPort); bad {
-				findings = append(findings, f)
-			}
-			if code, err := authorizationProbe(eps.authorization, xynolog.BrowserClientID, probeRedirect, responseCode, withoutPKCE); err == nil && code == http.StatusOK {
+			// PKCE must be REQUIRED, not merely supported. A realm that
+			// enforces it answers an authorization request carrying no code
+			// challenge with an error; one that does not serves the login page,
+			// and the code flow is then interceptable for a public client that
+			// holds no secret.
+			if code, err := authorizationProbe(eps.authorization, xynolog.BrowserClientID, accepted, responseCode, withoutPKCE); err == nil && code == http.StatusOK {
 				findings = append(findings, publicClientFinding{
 					clientID: xynolog.BrowserClientID,
 					warnOnly: true,
@@ -464,6 +378,24 @@ func verifyPublicClients(issuerBase string, browserPort int) []publicClientFindi
 		})
 	}
 	return findings
+}
+
+// probeCallbacks asks the authorization endpoint for a sign-in that comes back
+// at each of loopbackCallbacks: the first the realm accepts, and those it
+// refuses, each with its status.
+func probeCallbacks(authorization string) (accepted string, refused []string, err error) {
+	for _, callback := range loopbackCallbacks() {
+		code, err := authorizationProbe(authorization, xynolog.BrowserClientID, callback, responseCode, withPKCE)
+		switch {
+		case err != nil:
+			return "", nil, err
+		case code != http.StatusOK:
+			refused = append(refused, fmt.Sprintf("%s (HTTP %d)", callback, code))
+		case accepted == "":
+			accepted = callback
+		}
+	}
+	return accepted, refused, nil
 }
 
 // Named for the call sites: authorizationProbe(…, withPKCE) reads, a bare
@@ -525,7 +457,7 @@ func deviceGrantProbe(endpoint, clientID string) (int, string, error) {
 //
 // Redirects are NOT followed. Some authorization errors are returned by
 // redirecting to the registered callback, and following that would have the
-// launcher issue a request against the Browser's own port mid-start.
+// launcher issue a request to whatever listens there mid-start.
 func authorizationProbe(endpoint, clientID, redirectURI, responseType string, pkce bool) (int, error) {
 	q := url.Values{
 		"response_type": {responseType},

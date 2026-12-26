@@ -236,11 +236,10 @@ func Useradd(args []string) int {
 	// The next steps are for a person reading a terminal. Over ssh the
 	// codespace's own launcher writes to a pipe and prints none, so the lines
 	// the person sees name the stack the way they selected it here.
-	browser := stacks.Shared[sharedContainer("browser")]
 	if target.Codespace != nil {
 		code := useraddCodespace(u, target, rest, password)
 		if code == 0 && !update && !o.inactive && !o.upsert && stdoutIsTerminal() {
-			printLines(useraddNextSteps(target, nil, browser))
+			printLines(useraddNextSteps(target, nil))
 		}
 		return code
 	}
@@ -249,7 +248,7 @@ func Useradd(args []string) int {
 		printUseraddResult(u, result, o)
 	}
 	if code == 0 && result.created && !o.inactive && stdoutIsTerminal() {
-		printLines(useraddNextSteps(nil, target, browser))
+		printLines(useraddNextSteps(nil, target))
 	}
 	return code
 }

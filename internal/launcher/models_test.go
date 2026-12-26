@@ -43,8 +43,8 @@ func TestUnreachableOllamaIsUnknownNotMissing(t *testing.T) {
 }
 
 // The ceiling cell reads as a ceiling, does not round one away, and words
-// itself exactly as the CollaborationPanel does — the same model must read the
-// same in the terminal and in the browser.
+// itself exactly as react-ui's CollaborationPanel does — the same model must
+// read the same in the terminal and in an application.
 func TestCeilingCell(t *testing.T) {
 	for _, c := range []struct {
 		ctx, out int
@@ -142,10 +142,10 @@ func TestWriteVettedStackRefusesUnstartable(t *testing.T) {
 }
 
 // `xynolog listen` warns and delivers nothing for a channel the transport does
-// not bridge, so the tour's "wait until someone is watching" step depends on
+// not bridge, so a script that waits until someone is watching depends on
 // presence being in the generated bridged set. Pinned here rather than trusted:
 // the set is generated from registry.json, and a channel silently dropping out
-// of it would leave the tour blocking forever on a stream that can never
+// of it would leave the script blocking forever on a stream that can never
 // produce an event.
 func TestPresenceChannelsAreSubscribable(t *testing.T) {
 	for _, ch := range []bus.Channel{bus.SessionJoined.Channel(), bus.SessionLeft.Channel()} {

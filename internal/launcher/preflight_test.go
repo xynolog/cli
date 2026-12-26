@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -404,18 +405,13 @@ type publicStub struct {
 	missingClient string // device endpoint: 401 invalid_client for this id
 	noDeviceGrant string // device endpoint: 400 unauthorized_client for this id
 	pinnedPort    bool   // authorization endpoint: only :3000 redirects accepted
+	refusedHost   string // authorization endpoint: no redirect to this loopback name accepted
 	omitDevice    bool   // discovery names no device_authorization_endpoint
 	authRedirect  string // authorization endpoint 302s here instead of rendering
 	authHits      *int32 // incremented each time the authorization endpoint is reached
 	pkceOptional  bool   // authorization endpoint serves the login page with no code challenge
 	implicitOn    bool   // authorization endpoint accepts response_type=token
 	passwordGrant string // token endpoint allows the resource-owner grant for this client
-	// derivedOrigins: the realm's browser client carries webOrigins "+", so
-	// its CORS origins are derived from the PORTLESS loopback redirects and
-	// name no port at all. Every cross-origin token POST is then refused 403
-	// with no CORS header. The zero value is a HEALTHY realm — one that allows
-	// the Browser's real origin — like every other field here.
-	derivedOrigins bool
 }
 
 func stubPublicIssuer(t *testing.T, s publicStub) *httptest.Server {
@@ -453,7 +449,8 @@ func stubPublicIssuer(t *testing.T, s publicStub) *httptest.Server {
 			http.Redirect(w, r, s.authRedirect, http.StatusFound)
 			return
 		}
-		if s.pinnedPort && !strings.Contains(r.URL.Query().Get("redirect_uri"), ":3000/") {
+		redirect, err := url.Parse(r.URL.Query().Get("redirect_uri"))
+		if err != nil || s.pinnedPort && redirect.Port() != "3000" || redirect.Hostname() == s.refusedHost {
 			http.Error(w, "Invalid parameter: redirect_uri", 400)
 			return
 		}
@@ -476,17 +473,6 @@ func stubPublicIssuer(t *testing.T, s publicStub) *httptest.Server {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		// Keycloak matches Origin against the client's webOrigins EXACTLY, and
-		// answers 403 `Invalid origin` with no CORS header when it misses.
-		if origin := r.Header.Get("Origin"); origin != "" {
-			if s.derivedOrigins || origin != fmt.Sprintf("http://localhost:%d", catalogBrowser().Spec.Port) {
-				w.Header().Set("content-type", "application/json")
-				w.WriteHeader(403)
-				fmt.Fprint(w, `{"error":"Invalid origin"}`)
-				return
-			}
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-		}
 		w.Header().Set("content-type", "application/json")
 		if r.PostFormValue("grant_type") != "password" {
 			fmt.Fprint(w, `{"error":"unsupported_grant_type"}`)
@@ -518,7 +504,7 @@ func findingFor(findings []publicClientFinding, clientID string) (publicClientFi
 // A realm carrying both clients, with loopback registered portlessly, is clean.
 func TestPublicClientsPassOnAHealthyRealm(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{})
-	if findings := verifyPublicClients(srv.URL, catalogBrowser().Spec.Port); len(findings) != 0 {
+	if findings := verifyPublicClients(srv.URL); len(findings) != 0 {
 		t.Fatalf("a healthy realm produced findings: %v", findings)
 	}
 }
@@ -527,7 +513,7 @@ func TestPublicClientsPassOnAHealthyRealm(t *testing.T) {
 // perfectly and no person can get in.
 func TestPublicClientsRefuseWhenTheBrowserClientIsMissing(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{missingClient: xynolog.BrowserClientID})
-	f, ok := findingFor(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port), xynolog.BrowserClientID)
+	f, ok := findingFor(verifyPublicClients(srv.URL), xynolog.BrowserClientID)
 	if !ok {
 		t.Fatal("a realm with no " + xynolog.BrowserClientID + " client passed")
 	}
@@ -546,7 +532,7 @@ func TestPublicClientsRefuseWhenTheBrowserClientIsMissing(t *testing.T) {
 
 func TestPublicClientsRefuseWhenTheCliClientIsMissing(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{missingClient: xynolog.ScriptClientID})
-	f, ok := findingFor(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port), xynolog.ScriptClientID)
+	f, ok := findingFor(verifyPublicClients(srv.URL), xynolog.ScriptClientID)
 	if !ok {
 		t.Fatal("a realm with no " + xynolog.ScriptClientID + " client passed")
 	}
@@ -559,7 +545,7 @@ func TestPublicClientsRefuseWhenTheCliClientIsMissing(t *testing.T) {
 // client, so a different message.
 func TestPublicClientsRefuseWhenTheDeviceGrantIsDisabled(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{noDeviceGrant: xynolog.ScriptClientID})
-	f, ok := findingFor(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port), xynolog.ScriptClientID)
+	f, ok := findingFor(verifyPublicClients(srv.URL), xynolog.ScriptClientID)
 	if !ok {
 		t.Fatal("a client that cannot use the device grant passed")
 	}
@@ -571,27 +557,57 @@ func TestPublicClientsRefuseWhenTheDeviceGrantIsDisabled(t *testing.T) {
 	}
 }
 
-// A realm that pins loopback to :3000 works — it just predates RFC 8252 §7.3
-// being honoured, so another port in the Browser's document will not. That
-// warns; it must not strand an otherwise healthy deployment.
-func TestPublicClientsWarnButDoNotRefuseOnAPinnedPort(t *testing.T) {
-	srv := stubPublicIssuer(t, publicStub{pinnedPort: true})
-	findings := verifyPublicClients(srv.URL, catalogBrowser().Spec.Port)
-	f, ok := findingFor(findings, xynolog.BrowserClientID)
-	if !ok {
-		t.Fatal("a realm pinning the browser to :3000 produced no finding")
+// A realm that pins loopback to one port predates RFC 8252 §7.3 being
+// honoured: an application listening on any other can sign nobody in there.
+// That warns, and the start goes on, since `xynolog login` signs a person in
+// with no redirect. Such a realm accepts no callback, so nothing can be asked
+// of its implicit flow or of PKCE, and the finding says so: silence would read
+// as a pass.
+func TestPublicClientsWarnOnARealmThatPinsTheLoopbackPort(t *testing.T) {
+	srv := stubPublicIssuer(t, publicStub{pinnedPort: true, implicitOn: true, pkceOptional: true})
+	findings := verifyPublicClients(srv.URL)
+	if len(findings) != 1 || findings[0].clientID != xynolog.BrowserClientID || !findings[0].warnOnly {
+		t.Fatalf("a realm pinning loopback to :3000 produced %+v, want one warning on %s", findings, xynolog.BrowserClientID)
 	}
-	if !f.warnOnly {
-		t.Fatal("a pinned port refused the start; a realm older than the change still works")
+	f := findings[0]
+	for _, want := range append(loopbackCallbacks(), "implicit flow", "PKCE", "cannot be asked") {
+		if !strings.Contains(f.reason, want) {
+			t.Errorf("the warning does not say %q: %q", want, f.reason)
+		}
 	}
-	if !strings.Contains(f.fix, "the Browser's document") {
-		t.Errorf("fix does not say what stops working: %q", f.fix)
+	for _, want := range append(loopbackRedirectUris(), "xynolog identity sync") {
+		if !strings.Contains(f.fix, want) {
+			t.Errorf("the fix does not name %q: %q", want, f.fix)
+		}
+	}
+}
+
+// An application may listen at either loopback name. A realm that accepts one
+// of them is warned about for the other alone, and is still asked about the
+// implicit flow and PKCE, at the callback it accepts.
+func TestPublicClientsAskAtTheCallbackARealmAccepts(t *testing.T) {
+	for i, refused := range []string{"localhost", "127.0.0.1"} {
+		srv := stubPublicIssuer(t, publicStub{refusedHost: refused, implicitOn: true, pkceOptional: true})
+		findings := verifyPublicClients(srv.URL)
+		if len(findings) != 3 {
+			t.Fatalf("a realm refusing %s, with the implicit flow on and PKCE not required, produced %+v, want three findings", refused, findings)
+		}
+		redirect := findings[0]
+		if !redirect.warnOnly || !strings.Contains(redirect.reason, loopbackCallbacks()[i]) || strings.Contains(redirect.reason, loopbackCallbacks()[1-i]) || strings.Contains(redirect.reason, "cannot be asked") {
+			t.Errorf("refusing %s was reported as %+v, want a warning naming %s alone", refused, redirect, loopbackCallbacks()[i])
+		}
+		if implicit, ok := implicitFinding(findings); !ok || implicit.warnOnly {
+			t.Errorf("refusing %s: the implicit flow was not refused: %+v", refused, findings)
+		}
+		if !strings.Contains(findings[2].reason, "PKCE") {
+			t.Errorf("refusing %s: PKCE was not reported: %+v", refused, findings)
+		}
 	}
 }
 
 func TestPublicClientsRefuseWhenTheIssuerServesNoDeviceEndpoint(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{omitDevice: true})
-	f, ok := findingFor(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port), xynolog.ScriptClientID)
+	f, ok := findingFor(verifyPublicClients(srv.URL), xynolog.ScriptClientID)
 	if !ok {
 		t.Fatal("an issuer with no device endpoint passed")
 	}
@@ -601,9 +617,9 @@ func TestPublicClientsRefuseWhenTheIssuerServesNoDeviceEndpoint(t *testing.T) {
 }
 
 // The authorization probe must NOT follow a redirect. Some authorization
-// errors are returned by redirecting to the registered callback — which is the
-// Browser's own port — and following one would have the launcher issue a
-// request against a service it is in the middle of starting.
+// errors are returned by redirecting to the registered callback — a loopback
+// port of this machine — and following one would have the launcher issue a
+// request to whatever listens there.
 func TestAuthorizationProbeDoesNotFollowRedirects(t *testing.T) {
 	var followed int32
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -612,21 +628,21 @@ func TestAuthorizationProbeDoesNotFollowRedirects(t *testing.T) {
 	t.Cleanup(sink.Close)
 
 	var authHits int32
-	srv := stubPublicIssuer(t, publicStub{authRedirect: sink.URL + "/en/auth/callback", authHits: &authHits})
-	verifyPublicClients(srv.URL, catalogBrowser().Spec.Port)
+	srv := stubPublicIssuer(t, publicStub{authRedirect: sink.URL + "/callback", authHits: &authHits})
+	verifyPublicClients(srv.URL)
 
 	// Asserted first: without it this test passes when nothing probes at all.
 	if atomic.LoadInt32(&authHits) == 0 {
 		t.Fatal("the authorization endpoint was never reached, so nothing was proven about redirects")
 	}
 	if n := atomic.LoadInt32(&followed); n != 0 {
-		t.Fatalf("the preflight followed the authorization redirect %d time(s) — it would dial the Browser mid-start", n)
+		t.Fatalf("the preflight followed the authorization redirect %d time(s)", n)
 	}
 }
 
 // An unreachable issuer is one finding, not a cascade.
 func TestPublicClientsReportAnUnreachableIssuerOnce(t *testing.T) {
-	findings := verifyPublicClients("http://127.0.0.1:1", catalogBrowser().Spec.Port)
+	findings := verifyPublicClients("http://127.0.0.1:1")
 	if len(findings) != 1 {
 		t.Fatalf("want one finding for a dead issuer, got %d: %v", len(findings), findings)
 	}
@@ -644,7 +660,7 @@ func TestPublicClientsReportAnUnreachableIssuerOnce(t *testing.T) {
 // interceptable for a client that holds no secret.
 func TestPublicClientsWarnWhenPKCEIsNotRequired(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{pkceOptional: true})
-	f, ok := findingFor(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port), xynolog.BrowserClientID)
+	f, ok := findingFor(verifyPublicClients(srv.URL), xynolog.BrowserClientID)
 	if !ok {
 		t.Fatal("a realm that does not require PKCE produced no finding")
 	}
@@ -660,7 +676,7 @@ func TestPublicClientsWarnWhenPKCEIsNotRequired(t *testing.T) {
 // this, the check above would pass just as well if it fired on every realm.
 func TestPublicClientsDoNotReportPKCEWhenItIsRequired(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{})
-	for _, f := range verifyPublicClients(srv.URL, catalogBrowser().Spec.Port) {
+	for _, f := range verifyPublicClients(srv.URL) {
 		if strings.Contains(f.reason, "PKCE") {
 			t.Fatalf("a realm requiring PKCE was reported anyway: %q", f)
 		}
@@ -673,7 +689,7 @@ func TestPublicClientsDoNotReportPKCEWhenItIsRequired(t *testing.T) {
 func TestPublicClientsWarnOnTheResourceOwnerPasswordGrant(t *testing.T) {
 	for _, id := range []string{xynolog.BrowserClientID, xynolog.ScriptClientID} {
 		srv := stubPublicIssuer(t, publicStub{passwordGrant: id})
-		f, ok := findingFor(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port), id)
+		f, ok := findingFor(verifyPublicClients(srv.URL), id)
 		if !ok {
 			t.Fatalf("%s: a realm allowing the password grant produced no finding", id)
 		}
@@ -689,7 +705,7 @@ func TestPublicClientsWarnOnTheResourceOwnerPasswordGrant(t *testing.T) {
 // The control: a realm refusing the grant for both clients says nothing.
 func TestPublicClientsDoNotReportARefusedPasswordGrant(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{})
-	for _, f := range verifyPublicClients(srv.URL, catalogBrowser().Spec.Port) {
+	for _, f := range verifyPublicClients(srv.URL) {
 		if strings.Contains(f.reason, "password grant") {
 			t.Fatalf("a realm refusing the password grant was reported anyway: %q", f)
 		}
@@ -724,7 +740,7 @@ func TestFlagProbesSendNoCredential(t *testing.T) {
 	mux.HandleFunc("/device", watch)
 	mux.HandleFunc("/auth", watch)
 
-	verifyPublicClients(srv.URL, catalogBrowser().Spec.Port)
+	verifyPublicClients(srv.URL)
 
 	if sawCredential.Load() {
 		t.Fatal("a preflight probe sent a credential to the issuer")
@@ -802,7 +818,7 @@ func TestPreflightLifespanMatchesWhenTheRealmAgrees(t *testing.T) {
 // stack that starts is a stack that leaks it.
 func TestPublicClientsRefuseWhenImplicitFlowIsEnabled(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{implicitOn: true})
-	f, ok := implicitFinding(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port))
+	f, ok := implicitFinding(verifyPublicClients(srv.URL))
 	if !ok {
 		t.Fatal("a realm accepting response_type=token produced no finding")
 	}
@@ -810,14 +826,14 @@ func TestPublicClientsRefuseWhenImplicitFlowIsEnabled(t *testing.T) {
 		t.Error("the implicit flow must refuse the start, not warn past it")
 	}
 	if f.clientID != xynolog.BrowserClientID {
-		t.Errorf("finding names %q, want the Browser client", f.clientID)
+		t.Errorf("finding names %q, want the client an application signs a person in as", f.clientID)
 	}
 }
 
 // The control. Without it this passes against a probe that reports every realm.
 func TestPublicClientsDoNotReportImplicitWhenDisabled(t *testing.T) {
 	srv := stubPublicIssuer(t, publicStub{})
-	if f, ok := implicitFinding(verifyPublicClients(srv.URL, catalogBrowser().Spec.Port)); ok {
+	if f, ok := implicitFinding(verifyPublicClients(srv.URL)); ok {
 		t.Fatalf("a realm refusing response_type=token was reported: %q", f.reason)
 	}
 }
@@ -829,21 +845,6 @@ func implicitFinding(findings []publicClientFinding) (publicClientFinding, bool)
 		}
 	}
 	return publicClientFinding{}, false
-}
-
-// The redirect probe asks for the port the Browser's document names. A realm
-// pinned to :3000, before the portless loopback entry (RFC 8252 §7.3), will not
-// send a person back to a Browser the document puts on :3001: a healthy
-// Browser nobody can sign in to, so the start is refused.
-func TestPublicClientsRefuseARealmThatWillNotRedirectToTheDocumentsPort(t *testing.T) {
-	srv := stubPublicIssuer(t, publicStub{pinnedPort: true})
-	f, ok := findingFor(verifyPublicClients(srv.URL, 3001), xynolog.BrowserClientID)
-	if !ok || f.warnOnly {
-		t.Fatalf("a realm pinned to :3000 was not refused for a Browser on :3001: %+v (found %v)", f, ok)
-	}
-	if !strings.Contains(f.reason, "http://localhost:3001/en/auth/callback") {
-		t.Errorf("the finding does not name the document's port: %q", f.reason)
-	}
 }
 
 // GATE: no path that handles the six service-account secrets may ever echo one.
@@ -879,7 +880,7 @@ func TestNoServiceAccountSecretIsEverPrinted(t *testing.T) {
 
 	// The repair renders its own operator-facing lines from the same secrets.
 	admin := newStubAdmin(t, "xynolog", nil)
-	rep, err := syncRealm(admin.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, accounts)
+	rep, err := syncRealm(admin.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, accounts)
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -887,51 +888,5 @@ func TestNoServiceAccountSecretIsEverPrinted(t *testing.T) {
 		if strings.Contains(line, marker) {
 			t.Errorf("the sync report echoed a client secret: %q", line)
 		}
-	}
-}
-
-// The sign-in preflight also probes the token endpoint with the Browser's
-// origin. The redirect probe asks whether the realm will send a person BACK to
-// the Browser; it never asks whether the realm will let the Browser complete
-// the exchange. Those are different matches against different lists: a realm
-// can pass the redirect probe and be unable to finish a sign-in, which is
-// exactly what a person hits at localhost:3000.
-func TestBrowserOriginRefusedWhenTheRealmDerivesItsOrigins(t *testing.T) {
-	srv := stubPublicIssuer(t, publicStub{derivedOrigins: true})
-	f, bad := verifyBrowserOrigin(srv.URL, 3000)
-	if !bad {
-		t.Fatal("a realm refusing the Browser's origin was not reported")
-	}
-	if f.clientID != xynolog.BrowserClientID {
-		t.Errorf("finding names %q, want the Browser client", f.clientID)
-	}
-	if !strings.Contains(f.fix, "identity sync") {
-		t.Errorf("the fix does not name the repair: %q", f.fix)
-	}
-}
-
-// The control. A realm carrying the port-ful origin completes the exchange, and
-// the bogus code's own 400 is not the subject — only the CORS header is.
-func TestBrowserOriginAcceptedWhenTheOriginIsRegistered(t *testing.T) {
-	srv := stubPublicIssuer(t, publicStub{})
-	if f, bad := verifyBrowserOrigin(srv.URL, catalogBrowser().Spec.Port); bad {
-		t.Fatalf("a realm allowing http://localhost:3000 was reported: %q", f.reason)
-	}
-}
-
-// The origin follows the Browser's document, so a realm allowing only :3000
-// refuses a Browser the document puts elsewhere — and that IS the finding,
-// because sync is what repairs it.
-func TestBrowserOriginFollowsThePort(t *testing.T) {
-	srv := stubPublicIssuer(t, publicStub{})
-	if _, bad := verifyBrowserOrigin(srv.URL, 3001); !bad {
-		t.Error("a realm allowing only :3000 accepted a Browser moved to :3001")
-	}
-}
-
-// A probe that never got an answer is not evidence of a refusal.
-func TestBrowserOriginDoesNotBlockOnAnUnreachableIssuer(t *testing.T) {
-	if f, bad := verifyBrowserOrigin("http://127.0.0.1:1/unreachable", catalogBrowser().Spec.Port); bad {
-		t.Fatalf("an unreachable issuer produced a finding: %q", f.reason)
 	}
 }

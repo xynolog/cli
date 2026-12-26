@@ -73,8 +73,8 @@ func TestGatewayDocumentStatesWhatThePlacementDecides(t *testing.T) {
 }
 
 // The issuer is ONE URL — a token's `iss` is the URL it was asked from, and the
-// gateway verifies it — so it must be one the laptop's Browser and every
-// container reach alike. Under Docker and Podman the laptop is never promised
+// gateway verifies it — so it must be one the laptop and every container
+// reach alike. Under Docker and Podman the laptop is never promised
 // the host address — an alias that resolves only inside containers, or in
 // docker-in-docker a bridge gateway on another machine — so there the issuer
 // is named on keycloak.localhost; the other dependencies keep the host

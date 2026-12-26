@@ -40,7 +40,5 @@ docker stop xynolog-jaeger
 docker rm xynolog-jaeger
 docker stop xynolog-ollama
 docker rm xynolog-ollama
-docker stop xynolog-browser
-docker rm xynolog-browser
 docker stop xynolog-qdrant
 docker rm xynolog-qdrant

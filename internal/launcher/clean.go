@@ -292,7 +292,7 @@ func Clean(args []string) int {
 		for _, sd := range storeDirsUnder(tg.path, store) {
 			if rt == "" {
 				var ok bool
-				if rt, ok = SelectRuntime(u, ""); !ok {
+				if rt, ok = selectRuntime(u, ""); !ok {
 					return 1
 				}
 			}

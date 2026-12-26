@@ -111,8 +111,8 @@ type serviceDescriptor struct {
 	// insists are free before it runs. Config-owned ports (a dependency role
 	// whose section moves its port) come from the plan instead; these are the
 	// launcher-fiat ones. Empty means the driver claims none at stack level:
-	// inference's port is claimed inside flowInference, the Browser's inside
-	// flowBrowser, so neither enters a stack-wide sweep.
+	// inference's port is claimed inside flowInference, so it enters no
+	// stack-wide sweep.
 	ports []portNeed
 
 	// needs: the roles that must be up before this one. The edges the start
@@ -146,8 +146,8 @@ type serviceDescriptor struct {
 
 // Port policy: (1) contract-standard ports keep the standard (4318 OTLP);
 // (2) third-party products keep their product ports (5432, 7474/7687, 6333,
-// 11434, 16686); (3) user-facing Xynolog stays memorable (3000 Browser,
-// 4000 Gateway); (4) Xynolog-internal services listen in 241xx — nobody's
+// 11434, 16686); (3) user-facing Xynolog stays memorable (4000 Gateway);
+// (4) Xynolog-internal services listen in 241xx — nobody's
 // default, below both ephemeral floors (Linux 32768, macOS 49152). The
 // 909x block is Prometheus/Pushgateway/Kafka/Alertmanager territory.
 //
@@ -184,12 +184,6 @@ var serviceDescriptors = []serviceDescriptor{
 	{role: "dispatcher", driver: driverXynolog, name: "dispatcher", mem: "2G", ports: []portNeed{{24105, "Dispatcher"}},
 		needs:  []string{"gateway", "messaging"},
 		health: healthProbe{path: "/health"}},
-	// browser: the catalog its document is written from (browserdoc.go) — its
-	// memory, and defaultPort, which is also the port its server listens on in
-	// its container. What runs is the document's. An empty ports list keeps
-	// the Browser's port out of every stack-level claim and sweep: flowBrowser
-	// claims the one its document names, and status reports it from its record.
-	{role: "browser", driver: driverXynolog, name: "browser", mem: "1G", defaultPort: 3000, page: "/"},
 
 	{role: "identity-store", driver: "postgres", name: "postgres", image: "postgres:15.18-alpine@sha256:3d0f7584ed7d04e27fa050d6683a74746608faf21f202be78460d679cc56461f", mem: "1G",
 		ports: []portNeed{{5432, "PostgreSQL"}}, display: "PostgreSQL", defaultPort: 5432, portLabel: "PostgreSQL",
@@ -305,9 +299,6 @@ var descriptorIndex = func() map[string]map[string]serviceDescriptor {
 // export lands, the gateway ahead of the stores because it has the most ways
 // to fail. TestStartOrderRespectsEveryDependency proves the choice is legal;
 // TestDryRunLaunchOrderFollowsTheDeclaredStartOrder proves the flow walks it.
-//
-// The Browser is last and, being machine-level, belongs to no stack: it is
-// in this order only so `--service browser` and the role census can find it.
 var startOrder = []string{
 	"traces", "metrics", "collector",
 	"identity-store", "identity", "messaging",
@@ -315,7 +306,6 @@ var startOrder = []string{
 	"graph", "vectors", "inference", "embedding",
 	"archivist", "librarian", "dispatcher",
 	"worker", "smelter", "weaver",
-	"browser",
 }
 
 // roleOrder: every role the launcher knows. The start order IS the reading
@@ -543,6 +533,32 @@ var sharedRoleByContainer = func() map[string]string {
 	return m
 }()
 
+// unplacedShared: the shared containers ss records that no role of this
+// launcher runs in, sorted: another version of the launcher started them. Each
+// is known by its container's name and from its own record alone: status shows
+// it, and a stop of the last stack stops it.
+func unplacedShared(ss *StackSet) []string {
+	var out []string
+	for name := range ss.Shared {
+		if _, placed := sharedRoleByContainer[name]; !placed {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// sharedContainers: every shared container a bare stop of the last stack
+// stops, in its order: each of machineRoles', then the unplaced ones ss
+// records.
+func sharedContainers(ss *StackSet) []string {
+	var out []string
+	for _, role := range machineRoles {
+		out = append(out, sharedContainer(role))
+	}
+	return append(out, unplacedShared(ss)...)
+}
+
 // mayConfigure: may the launcher change anything INSIDE this role's
 // service? A service the launcher runs is ours entirely, so ownership
 // answers for itself; for one it does not run, the driver's declared
@@ -622,11 +638,11 @@ func probeDriver(role string) string {
 	return ""
 }
 
-// stackServices: Xynolog's own services, in start order, minus the shared ones:
-// the worker and the Browser.
+// stackServices: Xynolog's own services, in start order, minus the shared one,
+// the worker.
 //
 // ONE list for three jobs that coincide on it, and coincide for one reason —
-// the worker and the Browser are machine-level, not stack members: the
+// the worker is machine-level, not a stack member: the
 // images a start pulls, the configs it stages and mounts, and the realm
 // accounts those services present with a secret. Three hand-written lists
 // drift: one an entry short stages that service no config and passes it
@@ -636,7 +652,7 @@ func probeDriver(role string) string {
 var stackServices = func() []string {
 	var out []string
 	for _, role := range startOrder {
-		if role == "browser" || role == "worker" {
+		if role == "worker" {
 			continue
 		}
 		if _, ours := lookupDescriptor(role, driverXynolog); ours {
@@ -655,9 +671,9 @@ var telemetryRoles = []string{"collector", "metrics", "traces"}
 // rather than for one stack, in the order a bare stop stops them: the worker
 // before the last stack, whose jobs it does (needsStack), and after the stack
 // the issuer, Keycloak before the PostgreSQL it keeps its realms in; the
-// telemetry; the machine's Ollama; the Browser. Neither sweep names them; each
+// telemetry; the machine's Ollama. Neither sweep names them; each
 // is kept, replaced and stopped from its own record.
-var sharedRoles = slices.Concat([]string{"worker", "identity", "identity-store"}, telemetryRoles, []string{"inference", "browser"})
+var sharedRoles = slices.Concat([]string{"worker", "identity", "identity-store"}, telemetryRoles, []string{"inference"})
 
 // machineServedRoles: the roles of a knowledge base's stack that the
 // machine's container serves when its documents name it shared, and its own

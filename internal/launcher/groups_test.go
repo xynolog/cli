@@ -43,7 +43,7 @@ func TestEachGroupStopsWhatNeedsIt(t *testing.T) {
 		{"index", true, "weaver smelter librarian vectors graph"},
 		{"issuer", false, "identity identity-store"},
 		{"issuer", true, "identity identity-store"},
-		{"knowledge-workers", true, "browser worker"},
+		{"knowledge-workers", true, "worker"},
 		{"providers", true, "embedding inference"},
 		{"telemetry", true, "collector metrics traces"},
 	} {
@@ -67,8 +67,8 @@ func TestEachGroupStartsWhatItNeeds(t *testing.T) {
 		{"record", true, "messaging gateway archivist dispatcher"},
 		{"record", false, "traces<collector collector<gateway identity-store<identity identity<gateway messaging gateway archivist dispatcher"},
 		{"issuer", false, "identity-store identity"},
-		{"knowledge-workers", true, "worker browser"},
-		{"knowledge-workers", false, "traces<collector collector<gateway identity-store<identity identity<gateway messaging<gateway gateway<worker archivist<worker worker browser"},
+		{"knowledge-workers", true, "worker"},
+		{"knowledge-workers", false, "traces<collector collector<gateway identity-store<identity identity<gateway messaging<gateway gateway<worker archivist<worker worker"},
 		{"providers", false, "inference embedding"},
 		{"telemetry", false, "traces metrics collector"},
 	} {

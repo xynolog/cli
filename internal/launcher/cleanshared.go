@@ -92,7 +92,7 @@ func cleanShared(u *UI, store string, dryRun bool) int {
 	}
 	// The store's contents were written by its container, so a container
 	// empties them, as a root's clean empties its stores.
-	rt, ok := SelectRuntime(u, "")
+	rt, ok := selectRuntime(u, "")
 	if !ok {
 		return 1
 	}

@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	xynolog "github.com/xynolog/sdk/go"
 )
 
 // The realm a start creates, against a REAL Keycloak, in a throwaway realm.
@@ -29,7 +31,6 @@ func TestStartCreatesTheRealmLive(t *testing.T) {
 	base = strings.TrimSuffix(base, "/")
 	const realm = "example.test-realmtest"
 	const audience = "did:web:example.test:realmtest"
-	const browserPort = 3000
 
 	tok, err := adminToken(base, keycloakAdminUser, pw)
 	if err != nil {
@@ -37,7 +38,7 @@ func TestStartCreatesTheRealmLive(t *testing.T) {
 	}
 	liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) // leftovers from a failed run
 	t.Cleanup(func() { liveAdmin(t, tok, http.MethodDelete, base+"/admin/realms/"+realm, nil) })
-	doc := keycloakRealmJSON(realm, audience, browserPort, keycloakAccessTokenLifespan, testAccounts())
+	doc := keycloakRealmJSON(realm, audience, keycloakAccessTokenLifespan, testAccounts())
 
 	// 1. An absent realm is created, whole.
 	created, err := ensureRealm(base, realm, pw, doc)
@@ -59,8 +60,18 @@ func TestStartCreatesTheRealmLive(t *testing.T) {
 	if lifespan != keycloakAccessTokenLifespan {
 		t.Fatalf("the created realm mints tokens that live %ds, want %ds", lifespan, keycloakAccessTokenLifespan)
 	}
-	if public := verifyPublicClients(issuer, browserPort); len(public) > 0 {
+	if public := verifyPublicClients(issuer); len(public) > 0 {
 		t.Fatalf("the created realm would let nobody sign in: %v", public)
+	}
+	//    The client an application signs a person in as holds no web origin:
+	//    Keycloak keeps the empty list it is given, and derives none from the
+	//    redirect URIs.
+	clients, err := existingClients(base, realm, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if origins, stated := clients[xynolog.BrowserClientID].rep["webOrigins"].([]any); !stated || len(origins) != 0 {
+		t.Errorf("the created realm lets pages at %v redeem a person's sign-in, want none", clients[xynolog.BrowserClientID].rep["webOrigins"])
 	}
 
 	// 3. The user profile came through the admin API as the realm states it.

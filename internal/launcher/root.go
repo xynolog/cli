@@ -264,7 +264,7 @@ func writeRoots(reg rootsRegistry) error {
 
 // recordRuntimePref stores the machine-wide sticky runtime — callers pass it
 // only after a start SUCCEEDED with an explicit --runtime. Unlike the config
-// preference it needs no root: `--service browser --runtime docker` is a
+// preference it needs no root: `--service traces --runtime docker` is a
 // legitimate rootless start and still expresses the choice.
 func recordRuntimePref(rt string) {
 	_ = changeRoots(func(reg *rootsRegistry) error {

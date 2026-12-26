@@ -905,7 +905,6 @@ func TestStartDefaultBoot(t *testing.T) {
 		"KB: Test Knowledge Base did:web:example.github.io:test-kb",
 		"No prior containers",
 		"🚀 Xynolog stack is up",
-		"http://localhost:3000",
 		"http://localhost:4000",
 		"http://localhost:7474",
 		"http://localhost:16686",
@@ -943,14 +942,14 @@ func TestStartOptsEveryServiceIntoSupervision(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(s.argv(t), "\n") {
-		for _, svc := range []string{"gateway", "worker", "smelter", "weaver", "archivist", "librarian", "browser"} {
+		for _, svc := range []string{"gateway", "worker", "smelter", "weaver", "archivist", "librarian"} {
 			if strings.Contains(line, " --name "+containerOf(svc)+" ") {
 				seen[svc] = true
 				mustContain(t, containerOf(svc)+" run argv", line, "--env XYNOLOG_SUPERVISE=1")
 			}
 		}
 	}
-	for _, svc := range []string{"gateway", "worker", "smelter", "weaver", "archivist", "librarian", "browser"} {
+	for _, svc := range []string{"gateway", "worker", "smelter", "weaver", "archivist", "librarian"} {
 		if !seen[svc] {
 			t.Errorf("no run argv for %s — the gate saw nothing to check", containerOf(svc))
 		}
@@ -1361,8 +1360,8 @@ func TestKeycloakPortIsTheIssuerDocuments(t *testing.T) {
 }
 
 // Under Docker and Podman the issuer is named keycloak.localhost, whatever the
-// host-address probe answers. An issuer is one URL — the Browser and every
-// container must reach it by the same name — and the Browser is never on the
+// host-address probe answers. An issuer is one URL — the laptop and every
+// container must reach it by the same name — and the laptop is never on the
 // Docker host's bridge: in docker-in-docker (a codespace) the alias does not
 // resolve, the probe falls back to the bridge gateway, and a laptop cannot
 // reach 172.17.0.1. The probe still decides every other dependency host.
@@ -1574,11 +1573,11 @@ func readSharedRecords(t *testing.T, s *scenario) sharedRecords {
 }
 
 func TestTheSharedOllamaLifecycle(t *testing.T) {
-	// The shared Ollama keeps a record of its own, apart from the stack's,
-	// as the Browser does. A start keeps a current one; another cache asked
-	// for, a stale image or `start --service inference` restarts it; a stop of
-	// one of the stack's services leaves it; `stop --service inference` stops
-	// it alone, and a bare stop with everything else.
+	// The shared Ollama keeps a record of its own, apart from the stack's. A
+	// start keeps a current one; another cache asked for, a stale image or
+	// `start --service inference` restarts it; a stop of one of the stack's
+	// services leaves it; `stop --service inference` stops it alone, and a
+	// bare stop with everything else.
 	s := newScenario(t, "container")
 	if stdout, stderr, code := s.run(t, "start"); code != 0 {
 		t.Fatalf("first start: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
@@ -1729,7 +1728,7 @@ func TestTheSharedOllamaLifecycle(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("stop: exit %d\nstderr:\n%s", code, stderr)
 	}
-	mustContain(t, "bare stop", stdout, "Ollama stopped", "Browser stopped")
+	mustContain(t, "bare stop", stdout, "Ollama stopped")
 	fresh = strings.TrimPrefix(string(s.mustLog(t)), string(before))
 	mustContain(t, "bare stop's argv", fresh, "container stop xynolog-ollama", "container rm xynolog-ollama")
 	if left, err := os.ReadFile(statePathFor(s.home)); !os.IsNotExist(err) {
@@ -1854,15 +1853,15 @@ func TestTheSharedTelemetryLifecycle(t *testing.T) {
 	mustContain(t, "collector.yaml with Jaeger back", collectorYAML(), "otlphttp/jaeger")
 
 	// A bare stop stops them after the stack: the collector, Prometheus,
-	// Jaeger, then Ollama, then the Browser.
+	// Jaeger, then Ollama.
 	before = s.mustLog(t)
 	stdout, stderr, code = s.run(t, "stop")
 	if code != 0 {
 		t.Fatalf("stop: exit %d\nstderr:\n%s", code, stderr)
 	}
-	mustContain(t, "bare stop", stdout, "OTel collector stopped", "Prometheus stopped", "Jaeger stopped", "Ollama stopped", "Browser stopped")
+	mustContain(t, "bare stop", stdout, "OTel collector stopped", "Prometheus stopped", "Jaeger stopped", "Ollama stopped")
 	fresh = strings.TrimPrefix(string(s.mustLog(t)), string(before))
-	order := []string{"stop fid-xynolog-example.github.io-test-kb-gateway", "stop xynolog-otel-collector", "stop xynolog-prometheus", "stop xynolog-jaeger", "stop xynolog-ollama", "stop xynolog-browser"}
+	order := []string{"stop fid-xynolog-example.github.io-test-kb-gateway", "stop xynolog-otel-collector", "stop xynolog-prometheus", "stop xynolog-jaeger", "stop xynolog-ollama"}
 	at := -1
 	for _, step := range order {
 		i := strings.Index(fresh, step)
@@ -1877,8 +1876,7 @@ func TestTheSharedTelemetryLifecycle(t *testing.T) {
 }
 
 // localImages: the scenario's documents naming each of Xynolog's images at
-// :local, the shared Browser's and worker's included — a developer's
-// checkout.
+// :local, the shared worker's included — a developer's checkout.
 func localImages(t *testing.T, s *scenario) {
 	t.Helper()
 	editDocument(t, s, "knowledge-base.yaml",
@@ -1890,7 +1888,6 @@ func localImages(t *testing.T, s *scenario) {
 		"xynolog-smelter:latest", "xynolog-smelter:local",
 		"xynolog-weaver:latest", "xynolog-weaver:local")
 	editSharedDocument(t, s, "worker", "workers.yaml", "xynolog-worker:"+imagesRelease, "xynolog-worker:local")
-	editSharedDocument(t, s, "browser", "browser.yaml", "xynolog-browser:"+imagesRelease, "xynolog-browser:local")
 }
 
 func TestStartLocalImagesBoot(t *testing.T) {
@@ -1908,7 +1905,6 @@ func TestStartLocalImagesBoot(t *testing.T) {
 	// says so, naming each.
 	mustContain(t, "the start's warning", stdout+stderr,
 		"Unverified: ghcr.io/xynolog/xynolog-gateway:local, ghcr.io/xynolog/xynolog-archivist:local, ghcr.io/xynolog/xynolog-librarian:local",
-		"Unverified: ghcr.io/xynolog/xynolog-browser:local",
 		"For development only")
 }
 
@@ -1963,22 +1959,6 @@ func TestAnImageNoReleaseBuiltIsRefusedBeforeAnythingIsTornDown(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// The Browser's image is a release's only when the Browser's own workflow
-// built it: the services' workflow signing it does not make it one.
-func TestTheBrowsersImageIsHeldToItsOwnWorkflow(t *testing.T) {
-	const browser = "ghcr.io/xynolog/xynolog-browser:" + imagesRelease
-	s := newScenario(t, "container")
-	fakeAttestations(t, s, map[string]map[string]any{browser: {"identity": servicesRelease}})
-	stdout, stderr, code := s.run(t, "start")
-	if code == 0 {
-		t.Fatalf("started\nstdout:\n%s", stdout)
-	}
-	mustContain(t, "refusal", stdout+stderr, browser+" does not run", "publish-browser.yml, run at a release tag")
-	if strings.Contains(s.argv(t), "--name xynolog-browser") {
-		t.Errorf("the refused Browser ran:\n%s", s.argv(t))
 	}
 }
 
@@ -2242,10 +2222,10 @@ func (s *scenario) localRecord(runtime, rest string) string {
 }
 
 // containerOf: the container that runs product for the test KB — the
-// machine's own for the worker, the Browser and the issuer, which serve every
-// KB, and one named for the KB otherwise.
+// machine's own for the worker and the issuer, which serve every KB, and one
+// named for the KB otherwise.
 func containerOf(product string) string {
-	if slices.Contains([]string{"worker", "browser", "keycloak", "postgres"}, product) {
+	if slices.Contains([]string{"worker", "keycloak", "postgres"}, product) {
 		return "xynolog-" + product
 	}
 	return "xynolog-" + testKBKey + "-" + product
@@ -3089,14 +3069,15 @@ func TestTwoKnowledgeBasesRunSideBySide(t *testing.T) {
 	if got := recordedStacks(t, s); !slices.Equal(got, []string{otherKey, localKey}) {
 		t.Errorf("stack.json records %v, want both knowledge bases' stacks", got)
 	}
-	discovered, err := os.ReadFile(filepath.Join(stateHomeFor(s.home), "discovery", "kbs.json"))
-	if err != nil {
-		t.Fatal(err)
+	s.cwd, s.noGitRoot = t.TempDir(), true
+	if got, want := addressesGiven(t, s), []string{
+		`{"did":"did:web:example.github.io:other-kb","host":"localhost","managedBy":"xynolog-launcher","placement":"local","port":4010,"siteName":"Test Knowledge Base"}`,
+		`{"did":"` + testKBDid + `","host":"localhost","managedBy":"xynolog-launcher","placement":"local","port":4000,"siteName":"Test Knowledge Base"}`,
+	}; !slices.Equal(got, want) {
+		t.Errorf("the two knowledge bases are given at\n  %v\nwant\n  %v", got, want)
 	}
-	mustContain(t, "discovery", string(discovered), `"did": "`+testKBDid+`"`, `"port": 4000`,
-		`"did": "did:web:example.github.io:other-kb"`, `"port": 4010`)
+	s.noGitRoot = false
 
-	s.cwd = t.TempDir()
 	argv, _, stderr := run("a stop standing in neither", 1, "stop")
 	mustContain(t, "a stop standing in neither", stderr, "xynolog stop --root "+first, "xynolog stop --root "+other)
 	mustNotContain(t, "a stop standing in neither", argv, " stop ", " rm ")
@@ -3822,8 +3803,8 @@ func TestStateProjectionAutoCleans(t *testing.T) {
 }
 
 func TestStartRefusesKBWithoutDid(t *testing.T) {
-	// A did:web is REQUIRED. The launcher publishes a discovery document in
-	// which `did` is a required field, so a KB with no site.domain cannot be
+	// A did:web is REQUIRED. The control API's status gives each KB by its
+	// `did`, a required field, so a KB with no site.domain cannot be
 	// represented — and the alternative to refusing is worse than it looks:
 	// any default at all would have every such KB on a machine report one
 	// fabricated, colliding identity. An address wearing a name is the
@@ -5334,7 +5315,7 @@ func TestStatusMixed(t *testing.T) {
 		"index: librarian smelter weaver graph vectors",
 		"issuer: identity",
 		"ISSUER", "identity", "identity-store",
-		"KNOWLEDGE WORKERS", "browser", "worker",
+		"KNOWLEDGE WORKERS", "worker",
 		"PROVIDERS", "inference", "embedding",
 		"TELEMETRY", "collector", "traces", "metrics"}
 	if got := statusLayout(stdout); !slices.Equal(got, wantLayout) {
@@ -5391,7 +5372,7 @@ func TestStatusMixed(t *testing.T) {
 	}
 	mustContain(t, "verbose stdout", vstdout,
 		"LAUNCHER PATHS",
-		"state      "+stateHomeFor(s.home)+" (stack record, registry, sign-ins, discovery)",
+		"state      "+stateHomeFor(s.home)+" (stack record, registry, sign-ins)",
 		"log        "+invLogPath(s.home),
 		"staging    "+s.stagingPattern(),
 		"models     "+filepath.Join(s.home, ".ollama"))
@@ -5411,11 +5392,11 @@ func TestStatusAllHealthy(t *testing.T) {
 	// Full stack running and healthy (Apple container JSON inspect path);
 	// Jaeger absent is reported, and reported only.
 	s := newScenario(t, "container")
-	for _, svc := range []string{testKBKey + "-gateway", "worker", testKBKey + "-smelter", testKBKey + "-weaver", "browser",
+	for _, svc := range []string{testKBKey + "-gateway", "worker", testKBKey + "-smelter", testKBKey + "-weaver",
 		testKBKey + "-neo4j", testKBKey + "-qdrant", "postgres", "ollama"} {
 		s.extraEnv = append(s.extraEnv, "FAKERT_STATE_"+svc+"=running")
 	}
-	serveHealth(t, 4000, 24100, 24101, 24102, 24103, 24104, 3000, 7474, 6333, 5432, 11434)
+	serveHealth(t, 4000, 24100, 24101, 24102, 24103, 24104, 7474, 6333, 5432, 11434)
 	stdout, stderr, code := s.run(t, "status")
 	if code != 0 {
 		t.Fatalf("want exit 0 with all core healthy, got %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
@@ -5452,18 +5433,14 @@ func TestStatusRootCountsNoOptionalBackend(t *testing.T) {
 
 // Naming one stack makes the exit its health: its own services' and the
 // ones it shares with every knowledge base, so a smelter, a worker or a
-// collector down fails it. The Browser never does — a stack is healthy
-// whether or not anyone is viewing it — and --service browser exits on the
-// Browser's own health.
+// collector down fails it.
 func TestStatusRootIsItsStacksHealth(t *testing.T) {
 	for _, c := range []struct {
 		down, line string // the service stopped, and the line that reports it
-		code       int
 	}{
-		{"smelter", "index", 1},
-		{"worker", "worker", 1},
-		{"collector", "collector", 1},
-		{"browser", "browser", 0},
+		{"smelter", "index"},
+		{"worker", "worker"},
+		{"collector", "collector"},
 	} {
 		t.Run(c.down, func(t *testing.T) {
 			s := newScenario(t, "container")
@@ -5477,8 +5454,8 @@ func TestStatusRootIsItsStacksHealth(t *testing.T) {
 				t.Fatalf("stop --service %s: exit %d\n%s", c.down, code, stderr)
 			}
 			stdout, _, code := s.run(t, "status", "--root", s.kb)
-			if code != c.code {
-				t.Errorf("status --root: exit %d with the %s stopped, want %d\n%s", code, c.down, c.code, stdout)
+			if code != 1 {
+				t.Errorf("status --root: exit %d with the %s stopped, want 1\n%s", code, c.down, stdout)
 			}
 			mustContain(t, c.line+" line", statusLine(t, stdout, c.line), "✗")
 			if _, _, code := s.run(t, "status", "--service", c.down); code != 1 {
@@ -5512,7 +5489,7 @@ func TestStatusReadsByConcept(t *testing.T) {
 		"issuer: identity"}
 	want := slices.Concat([]string{"KNOWLEDGE BASES"}, kb, kb,
 		[]string{"ISSUER", "identity", "identity-store",
-			"KNOWLEDGE WORKERS", "browser", "worker",
+			"KNOWLEDGE WORKERS", "worker",
 			"PROVIDERS", "inference", "embedding",
 			"TELEMETRY", "collector", "traces", "metrics",
 			"VECTORS", "vectors"})
@@ -5524,7 +5501,6 @@ func TestStatusReadsByConcept(t *testing.T) {
 	for _, role := range []string{"identity", "identity-store", "worker", "inference", "embedding", "collector", "traces", "metrics", "vectors"} {
 		mustContain(t, role+"'s row", statusLine(t, stdout, role), "test-kb", "other-kb")
 	}
-	mustNotContain(t, "browser's row", statusLine(t, stdout, "browser"), "test-kb", "other-kb")
 	mustNotContain(t, "stdout", stdout, "LOCAL STACK", "machine")
 	// A model both use reads the same for each, so it is a line once,
 	// naming both.
@@ -5586,7 +5562,7 @@ func TestStatusOutsideAnyKnowledgeBase(t *testing.T) {
 		t.Fatalf("status: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	mustContain(t, "stdout", stdout, "(no recorded stack — cd into a KB clone, or --root, for its stack's)")
-	want := []string{"KNOWLEDGE BASES", "ISSUER", "identity", "identity-store", "KNOWLEDGE WORKERS", "browser", "worker",
+	want := []string{"KNOWLEDGE BASES", "ISSUER", "identity", "identity-store", "KNOWLEDGE WORKERS", "worker",
 		"PROVIDERS", "inference", "embedding", "TELEMETRY", "collector", "traces", "metrics"}
 	if got := statusLayout(stdout); !slices.Equal(got, want) {
 		t.Errorf("status reads\n  %q\nwant\n  %q\n%s", got, want, stdout)
@@ -6329,14 +6305,14 @@ func TestCodespaceStartCreates(t *testing.T) {
 		"gh codespace logs --follow -c fake-cs-1",
 		"Xynolog KB is up in codespace fake-cs-1",
 		"Xynolog KB         http://localhost:4000",
-		// Codespace start ENSURES the local Browser (a runtime exists in
-		// this scenario), so the summary names the live endpoint.
-		"Xynolog Browser    http://localhost:3000",
 		// Nothing auto-creates an account, so the summary leads the
 		// follow-ups with the command that makes the first one.
 		"First user:", "xynolog useradd --repo "+csRepo,
+		"Sign in:", "xynolog login --repo "+csRepo,
 		"local uncommitted changes don't travel",
 		"Halt compute:")
+	// The stack runs in the codespace, and nothing of it here.
+	mustNotContain(t, "argv log", string(log), " run -d ")
 	b, _ := os.ReadFile(statePathFor(s.home))
 	mustContain(t, "stack.json", string(b),
 		`"name": "fake-cs-1"`, `"repo": "pingel-org/foo-kb"`,
@@ -7287,7 +7263,7 @@ func mustLogOrEmpty(s *scenario) []byte {
 
 // A codespace KB's issuer is http://keycloak.localhost:<N> — loopback on this
 // machine — so the laptop forwards <N>:<N>, the same number on both ends, one
-// <N> per KB so one Browser can sign in to several.
+// <N> per KB so one application can sign in to several.
 func TestCodespaceForwardsItsIssuer(t *testing.T) {
 	record := func(t *testing.T, s *scenario) string {
 		t.Helper()
@@ -7601,11 +7577,10 @@ func TestCodespaceStopKeepsRecordDeleteForgets(t *testing.T) {
 	mustContain(t, "delete stdout", stdout, "deleted", "destroyed")
 	log, _ = os.ReadFile(s.log)
 	mustContain(t, "argv log", string(log), "gh codespace delete -c fake-cs-1 --force")
-	// The codespace record is forgotten. The bare stop took the Browser
-	// codespace start ensured, so its record is gone too.
-	b, _ = os.ReadFile(statePathFor(s.home))
-	if strings.Contains(string(b), "codespace:") {
-		t.Errorf("deleted codespace stack still recorded:\n%s", b)
+	// The codespace's record is forgotten, the only one here, and stack.json
+	// with it.
+	if left, err := os.ReadFile(statePathFor(s.home)); !os.IsNotExist(err) {
+		t.Errorf("stack.json after the delete: %v\n%s", err, left)
 	}
 
 	// --delete is codespace-only.
@@ -7687,7 +7662,7 @@ func TestCodespaceGuardsAndScoping(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	local := `{"schema":3,"stacks":{` + s.localRecord("container", `"ports":[3000,4000,24100],`+
+	local := `{"schema":3,"stacks":{` + s.localRecord("container", `"ports":[4000,24100],`+
 		`"services":{"gateway":{"container":"xynolog-example.github.io-test-kb-gateway","id":"fid-xynolog-example.github.io-test-kb-gateway","provided":"launcher","startedAt":"2026-07-19T00:00:00Z"}}`) + `}}`
 	if err := os.WriteFile(statePath, []byte(local), 0o644); err != nil {
 		t.Fatal(err)
@@ -7801,8 +7776,8 @@ func TestCodespaceDryRunAndLogs(t *testing.T) {
 
 func TestMultiStackCodespaces(t *testing.T) {
 	// Many codespace stacks run CONCURRENTLY, each forwarding its KB on its
-	// own local port — one browser works them all via the Knowledge Bases
-	// panel. Nothing switches; nothing drops.
+	// own local port, so one application works them all. Nothing switches;
+	// nothing drops.
 	s := newCodespaceScenario(t)
 	if _, stderr, code := s.run(t, "start", "--runtime", "codespace"); code != 0 {
 		t.Fatalf("foo start: exit %d\nstderr:\n%s", code, stderr)
@@ -7910,7 +7885,7 @@ func TestMultiStackCodespaces(t *testing.T) {
 }
 
 // sharedDocumentFor: where the scenario's state home keeps the shared
-// document named file: browser.yaml, the Browser's, or workers.yaml, the
+// document named file: issuer.yaml, the issuer's, or workers.yaml, the
 // worker's.
 func sharedDocumentFor(home, file string) string {
 	return filepath.Join(stateHomeFor(home), "stack", file)
@@ -7944,27 +7919,6 @@ func editSharedDocument(t *testing.T, s *scenario, setting, file string, edits .
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// recordedBrowser: the Browser's record in stack.json.
-func recordedBrowser(t *testing.T, s *scenario) (image, endpoint, memory string) {
-	t.Helper()
-	b, err := os.ReadFile(statePathFor(s.home))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rec struct {
-		Shared map[string]struct {
-			Image    string `json:"image"`
-			Endpoint string `json:"endpoint"`
-			Memory   string `json:"memory"`
-		} `json:"shared"`
-	}
-	if err := json.Unmarshal(b, &rec); err != nil {
-		t.Fatalf("stack.json: %v", err)
-	}
-	browser := rec.Shared["xynolog-browser"]
-	return browser.Image, browser.Endpoint, browser.Memory
 }
 
 // A start that runs a worker and finds no worker document writes the
@@ -8064,152 +8018,6 @@ func TestAWorkerDocumentThatDoesNotHoldStopsNothing(t *testing.T) {
 	}
 }
 
-// A start that finds no Browser document writes the launcher's, says where,
-// and runs what it says. A dry run before it writes nothing, and says what a
-// start would write.
-func TestAStartWithNoBrowserDocumentWritesOne(t *testing.T) {
-	s := newScenario(t, "container")
-	s.noGitRoot = true // the Browser alone needs no clone
-	path := sharedDocumentFor(s.home, "browser.yaml")
-
-	stdout, stderr, code := s.run(t, "start", "--service", "browser", "--dry-run")
-	if code != 0 {
-		t.Fatalf("dry run: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-	mustContain(t, "the dry run", stdout, "# write "+path)
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("a dry run wrote %s (%v)", path, err)
-	}
-
-	stdout, stderr, code = s.run(t, "start", "--service", "browser")
-	if code != 0 {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-	mustContain(t, "the start's output", stdout+stderr, "wrote its document, "+path)
-	text, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("no Browser document was written: %v", err)
-	}
-	mustContain(t, path, string(text),
-		"kind: Browser",
-		"image: ghcr.io/xynolog/xynolog-browser:"+imagesRelease,
-		"memory: 1G",
-		"port: 3000")
-	mustContain(t, "argv log", s.argv(t), "run -d --name xynolog-browser --memory 1G --publish 127.0.0.1:3000:3000")
-	if _, endpoint, memory := recordedBrowser(t, s); endpoint != "http://localhost:3000" || memory != "1G" {
-		t.Errorf("the Browser was recorded at %q with %q, want http://localhost:3000 with 1G", endpoint, memory)
-	}
-}
-
-// The Browser runs the image, the memory and the port its document names.
-// Its record keeps what it ran with, so status follows it, and a later start
-// keeps a Browser its record and its document agree on and restarts one they
-// do not.
-func TestTheBrowserRunsWhatItsDocumentSays(t *testing.T) {
-	s := newScenario(t, "container")
-	editSharedDocument(t, s, "browser", "browser.yaml",
-		"xynolog-browser:"+imagesRelease, "xynolog-browser:local",
-		"memory: 1G", "memory: 2G",
-		"port: 3000", "port: 3001")
-	stdout, stderr, code := s.run(t, "start")
-	if code != 0 {
-		t.Fatalf("start: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-	mustContain(t, "argv log", s.argv(t),
-		"run -d --name xynolog-browser --memory 2G --publish 127.0.0.1:3001:3000",
-		"ghcr.io/xynolog/xynolog-browser:local")
-	mustContain(t, "the start's summary", stdout, "Xynolog Browser    http://localhost:3001")
-	if image, endpoint, memory := recordedBrowser(t, s); image != "ghcr.io/xynolog/xynolog-browser:local" || endpoint != "http://localhost:3001" || memory != "2G" {
-		t.Errorf("the Browser was recorded as %q at %q with %q, want the document's :local at http://localhost:3001 with 2G", image, endpoint, memory)
-	}
-	stdout, _, _ = s.run(t, "status", "--service", "browser")
-	mustContain(t, "status", stdout, "http://localhost:3001")
-
-	// A later start keeps the Browser it finds running as its document says.
-	s.extraEnv = append(s.extraEnv,
-		"FAKERT_STATE_browser=running",
-		"FAKERT_IMAGE_browser=ghcr.io/xynolog/xynolog-browser:local")
-	before := s.mustLog(t)
-	stdout, stderr, code = s.run(t, "start")
-	if code != 0 {
-		t.Fatalf("second start: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-	mustContain(t, "the second start's output", stdout+stderr, "Browser already running on http://localhost:3001")
-	if fresh := strings.TrimPrefix(string(s.mustLog(t)), string(before)); strings.Contains(fresh, "run -d --name xynolog-browser") {
-		t.Errorf("a Browser running as its document says was restarted:\n%s", fresh)
-	}
-
-	// A port the document moves restarts it there; so does a memory it changes.
-	for _, edit := range []struct{ from, to, publishes string }{
-		{"port: 3001", "port: 3002", "--memory 2G --publish 127.0.0.1:3002:3000"},
-		{"memory: 2G", "memory: 3G", "--memory 3G --publish 127.0.0.1:3002:3000"},
-	} {
-		editSharedDocument(t, s, "browser", "browser.yaml", edit.from, edit.to)
-		before = s.mustLog(t)
-		stdout, stderr, code = s.run(t, "start")
-		if code != 0 {
-			t.Fatalf("start after %s: exit %d\nstdout:\n%s\nstderr:\n%s", edit.to, code, stdout, stderr)
-		}
-		fresh := strings.TrimPrefix(string(s.mustLog(t)), string(before))
-		mustContain(t, "argv after "+edit.to, fresh, "run -d --name xynolog-browser "+edit.publishes)
-	}
-	if _, endpoint, memory := recordedBrowser(t, s); endpoint != "http://localhost:3002" || memory != "3G" {
-		t.Errorf("after the edits the Browser was recorded at %q with %q, want http://localhost:3002 with 3G", endpoint, memory)
-	}
-}
-
-// A Browser document that does not hold is refused, with its file and the
-// line of what it refuses, before anything is stopped or started: by a start,
-// by a start of the Browser alone, and by a dry run.
-func TestABrowserDocumentThatDoesNotHoldStopsNothing(t *testing.T) {
-	s := newScenario(t, "container")
-	editSharedDocument(t, s, "browser", "browser.yaml", "port: 3000", "port: 70000")
-	path := sharedDocumentFor(s.home, "browser.yaml")
-	for _, args := range [][]string{{"start"}, {"start", "--service", "browser"}, {"start", "--dry-run"}} {
-		before := s.argv(t)
-		stdout, stderr, code := s.run(t, args...)
-		if code != 1 {
-			t.Errorf("%v: exit %d, want 1\nstdout:\n%s\nstderr:\n%s", args, code, stdout, stderr)
-		}
-		mustContain(t, fmt.Sprintf("%v's refusal", args), stderr, path+" is not a Browser", "line 10, /spec/port")
-		if ran := strings.TrimPrefix(s.argv(t), before); ran != "" {
-			t.Errorf("%v ran commands before refusing the Browser's document:\n%s", args, ran)
-		}
-	}
-}
-
-// `xynolog settings browser` shows the Browser's document: where it is, and
-// what it says. It is changed by editing it; the setting that named the
-// Browser's image, and start's --port, are gone.
-func TestSettingsShowsTheBrowserDocument(t *testing.T) {
-	s := newScenario(t, "container")
-	path := sharedDocumentFor(s.home, "browser.yaml")
-	stdout, stderr, code := s.run(t, "settings", "browser")
-	if code != 0 {
-		t.Fatalf("settings browser: exit %d\n%s", code, stderr)
-	}
-	mustContain(t, "settings browser", stdout, path, "ghcr.io/xynolog/xynolog-browser:"+imagesRelease, "1G", "http://localhost:3000")
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("showing the Browser's document did not write it: %v", err)
-	}
-
-	if _, stderr, code := s.run(t, "settings", "browser", "ghcr.io/xynolog/xynolog-browser:local"); code != 1 {
-		t.Errorf("settings browser <value>: exit %d, want 1", code)
-	} else {
-		mustContain(t, "settings browser <value>", stderr, "edit", path)
-	}
-	if _, stderr, code := s.run(t, "settings", "browser-image", "ghcr.io/xynolog/xynolog-browser:local"); code != 1 {
-		t.Errorf("settings browser-image: exit %d, want 1", code)
-	} else {
-		mustContain(t, "settings browser-image", stderr, `Unknown setting "browser-image"`)
-	}
-	if _, stderr, code := s.run(t, "start", "--service", "browser", "--port", "3001"); code != 1 {
-		t.Errorf("start --port: exit %d, want 1", code)
-	} else {
-		mustContain(t, "start --port", stderr, "Unknown argument: --port")
-	}
-}
-
 func TestMultiStackLocalPlusCodespace(t *testing.T) {
 	// A local stack and codespace stacks coexist in the record set: verbs
 	// that can't guess (standing in neither's clone) refuse with selectors;
@@ -8218,7 +8026,7 @@ func TestMultiStackLocalPlusCodespace(t *testing.T) {
 	s := newCodespaceScenario(t)
 	s.cwd = t.TempDir()
 	set := `{"schema":3,"stacks":{` + s.localRecord("container", `"services":{"gateway":{"container":"xynolog-example.github.io-test-kb-gateway","id":"fid-xynolog-example.github.io-test-kb-gateway","provided":"launcher","startedAt":"2026-07-19T00:00:00Z"}}`) + `,
-	  "codespace:pingel-org/foo-kb":{"codespace":{"name":"fake-cs-1","repo":"pingel-org/foo-kb"},"ports":[3000,4000,24100,24101,24102],"services":{}}}}`
+	  "codespace:pingel-org/foo-kb":{"codespace":{"name":"fake-cs-1","repo":"pingel-org/foo-kb"},"ports":[4000],"services":{}}}}`
 	p := statePathFor(s.home)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
@@ -8454,7 +8262,7 @@ func TestStartWithoutAWorkerBoot(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("logs: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	mustContain(t, "logs stdout", stdout, "Following gateway · smelter · weaver · archivist · librarian · dispatcher · browser —")
+	mustContain(t, "logs stdout", stdout, "Following gateway · smelter · weaver · archivist · librarian · dispatcher —")
 	mustNotContain(t, "logs argv", strings.TrimPrefix(s.argv(t), before), "xynolog-worker")
 	// Asked for by name, the worker has nothing to follow, and says why.
 	_, stderr, code = s.run(t, "logs", "--service", "worker")
@@ -8736,9 +8544,9 @@ func TestRootFlagErrors(t *testing.T) {
 		mustContain(t, "stderr for --root "+tc.arg, stderr, tc.want)
 	}
 	// Inapplicable service.
-	_, stderr, code := s.run(t, "start", "--service", "browser", "--root", s.kb)
+	_, stderr, code := s.run(t, "start", "--service", "traces", "--root", s.kb)
 	if code != 1 {
-		t.Errorf("--root with browser: want exit 1, got %d", code)
+		t.Errorf("--root with traces: want exit 1, got %d", code)
 	}
 	mustContain(t, "stderr", stderr, "--root only applies to services that read the KB config")
 }
@@ -8913,14 +8721,6 @@ func TestStackStateLifecycle(t *testing.T) {
 	if set.Schema != 3 || st.Runtime != "container" {
 		t.Errorf("schema/runtime: got %d/%q", set.Schema, st.Runtime)
 	}
-	// browser is deliberately ABSENT from the stack's services: the Browser
-	// is shared, a viewer of every KB, recorded among the shared ones.
-	if _, ok := st.Services["browser"]; ok {
-		t.Error("browser recorded as a stack service — the Browser is machine-level")
-	}
-	if b := set.Shared["xynolog-browser"]; b.ID != "fid-xynolog-browser" {
-		t.Errorf("browser record missing or wrong: %+v", set.Shared)
-	}
 	// EXACTLY these roles, not at-least: fleet growth must fail here (a
 	// census gate; main_test cannot reach the roles table to derive one).
 	wantRoles := []string{"traces", "metrics", "collector", "graph", "vectors", "messaging", "identity", "inference", "embedding", "identity-store",
@@ -8990,11 +8790,9 @@ func TestStackStateLifecycle(t *testing.T) {
 	}
 
 	preStatus := s.argv(t)
-	statusOut, _, code := s.run(t, "status")
-	if code != 0 {
+	if _, _, code := s.run(t, "status"); code != 0 {
 		t.Errorf("status on healthy stack: exit %d", code)
 	}
-	mustContain(t, "status header", statusOut, "images "+imagesRelease)
 	statusArgv := strings.TrimPrefix(s.argv(t), preStatus)
 	mustContain(t, "status argv", statusArgv, "container inspect fid-xynolog-example.github.io-test-kb-gateway")
 	for _, bad := range []string{"docker inspect", "podman inspect"} {
@@ -9036,17 +8834,17 @@ func TestStackStateLifecycle(t *testing.T) {
 	mustContain(t, "full stop argv", fullArgv,
 		"container stop fid-xynolog-example.github.io-test-kb-gateway",
 		"docker stop xynolog-example.github.io-test-kb-gateway", "podman stop xynolog-example.github.io-test-kb-gateway")
-	// The Browser goes with the stack, by its name under every runtime the
-	// stop swept.
+	// The shared containers go with the last stack, each by its name under
+	// every runtime the stop swept.
 	mustContain(t, "full stop argv", fullArgv,
-		"container stop xynolog-browser", "docker stop xynolog-browser", "podman stop xynolog-browser")
+		"container stop xynolog-jaeger", "docker stop xynolog-jaeger", "podman stop xynolog-jaeger")
 	for _, bad := range []string{"docker stop fid-", "podman stop fid-"} {
 		if strings.Contains(fullArgv, bad) {
 			t.Errorf("stray sweep used the recorded runtime's IDs: %q", bad)
 		}
 	}
 	// Nothing is left running, so nothing is left recorded: the stack's
-	// record and the Browser's both go, and stack.json with them.
+	// record and the shared containers' all go, and stack.json with them.
 	if b2, err := os.ReadFile(statePathFor(s.home)); !os.IsNotExist(err) {
 		t.Errorf("stack.json after a full stop: %v\n%s", err, b2)
 	}
@@ -9109,11 +8907,11 @@ func TestUnreadableStackRecordRefuses(t *testing.T) {
 	// reads stack.json belongs in this list.
 	for _, args := range [][]string{
 		{"stop"},
-		{"stop", "--service", "browser"},
+		{"stop", "--service", "traces"},
 		{"start"},
 		{"start", "--dry-run"},
 		{"status"},
-		{"status", "--service", "browser"},
+		{"status", "--service", "traces"},
 		{"logs"},
 		{"clean", "--dry-run"},
 		{"roots"},
@@ -9185,7 +8983,7 @@ func TestStopRuntimeMismatchKeepsRecordAndStaging(t *testing.T) {
 		t.Error("stack.json erased by a mismatched-runtime stop")
 	}
 	argv := s.argv(t)
-	// The sweep excludes the Browser; weaver is the first stack member.
+	// The stack is swept in reverse start order, so the weaver goes first.
 	mustContain(t, "argv", argv, "docker stop xynolog-example.github.io-test-kb-weaver")
 	if strings.Contains(argv, "container stop") {
 		t.Errorf("mismatched stop touched the recorded runtime:\n%s", argv)
@@ -9507,7 +9305,7 @@ func TestStartInjectsPersistentJWTSecret(t *testing.T) {
 
 	// Only the gateway gets it: the sidecars authenticate as their own
 	// accounts at the issuer and never sign anything.
-	for _, svc := range []string{"worker", "smelter", "weaver", "browser"} {
+	for _, svc := range []string{"worker", "smelter", "weaver"} {
 		for _, line := range strings.Split(argv, "\n") {
 			if strings.Contains(line, "--name xynolog-"+svc) && strings.Contains(line, "JWT_SECRET") {
 				t.Errorf("%s must not receive JWT_SECRET: %s", svc, line)
@@ -10313,7 +10111,7 @@ func TestStartServiceWorker(t *testing.T) {
 		"--env OTEL_EXPORTER_OTLP_ENDPOINT=http://",
 		asThisSystemRuns("<state-home>/shared/worker.json:/etc/xynolog/worker.json:ro"),
 	)
-	for _, absent := range []string{"run -d --name xynolog-example.github.io-test-kb-neo4j", "run -d --name xynolog-example.github.io-test-kb-gateway", "xynolog-browser"} {
+	for _, absent := range []string{"run -d --name xynolog-example.github.io-test-kb-neo4j", "run -d --name xynolog-example.github.io-test-kb-gateway"} {
 		if strings.Contains(argv, absent) {
 			t.Errorf("--service worker touched the wider stack: %q in argv", absent)
 		}
@@ -10745,16 +10543,15 @@ func TestStartServiceGraph(t *testing.T) {
 	}
 }
 
-func TestStartServiceBrowserNoClone(t *testing.T) {
-	// "Just the browser": --service targets that never touch the repo run
-	// without a KB clone (the main README's no-clone use case).
+func TestStartServiceOutsideAClone(t *testing.T) {
+	// A --service target that reads no config runs without a KB clone.
 	s := newScenario(t, "container")
 	s.noGitRoot = true
-	stdout, stderr, code := s.run(t, "start", "--service", "browser")
+	stdout, stderr, code := s.run(t, "start", "--service", "traces")
 	if code != 0 {
 		t.Fatalf("want exit 0 outside a clone, got %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	mustContain(t, "stdout", stdout, "Restarting Browser", "🚀 browser is up")
+	mustContain(t, "stdout", stdout, "Restarting Traces (Jaeger)", "🚀 traces is up")
 	// The git-clone invariant covers a full start and the Archivist, which
 	// mounts /kb as the git WRITER: a non-clone would fail at its first
 	// `git add` instead. Every other service needs only the .xynolog/ tree.
@@ -10860,7 +10657,7 @@ func TestStartServiceRejections(t *testing.T) {
 		want string
 	}{
 		{[]string{"start", "--service", "bogus"}, "Unknown --service 'bogus'"},
-		{[]string{"start", "--service", "browser", "--config", "anthropic"}, "--config does not apply to --service browser"},
+		{[]string{"start", "--service", "traces", "--config", "anthropic"}, "--config does not apply to --service traces"},
 		{[]string{"start", "--service", "worker", "--no-observe"}, "--no-observe does not apply to --service"},
 		{[]string{"start", "--service", "worker", "--ollama-cache", "host"}, "--ollama-cache only applies to a start that runs inference (--service worker does not)."},
 		{[]string{"start", "--service", "worker", "--list-configs"}, "--list-configs cannot be combined with --service."},
@@ -11012,7 +10809,7 @@ func TestStopSharedGroupStopsItAlone(t *testing.T) {
 		// The server first, then the PostgreSQL it holds sessions in; each
 		// knowledge base's gateway stays up.
 		{"issuer", []string{"xynolog-keycloak", "xynolog-postgres"}},
-		{"knowledge-workers", []string{"xynolog-browser", "xynolog-worker"}},
+		{"knowledge-workers", []string{"xynolog-worker"}},
 		// Inference and embedding are one Ollama, stopped once.
 		{"providers", []string{"xynolog-ollama"}},
 	} {
@@ -11229,18 +11026,6 @@ func TestStartSomeServicesKeepTheStacksNetwork(t *testing.T) {
 		t.Errorf("start --group index on a stack started otherwise: exit %d, want 1\n%s", code, stderr)
 	} else {
 		mustContain(t, "start --group index on a stack started otherwise", stderr, "The network setting is lan, and the running stack was started otherwise.")
-	}
-}
-
-// The Browser answers no network, so a start of it alone reads none: under
-// Docker, which lan is not built for, it starts.
-func TestStartBrowserAloneReadsNoNetwork(t *testing.T) {
-	s := newScenario(t, "docker")
-	if _, stderr, code := s.run(t, "settings", "network", "lan"); code != 0 {
-		t.Fatalf("settings network lan: exit %d\n%s", code, stderr)
-	}
-	if stdout, stderr, code := s.run(t, "start", "--service", "browser"); code != 0 {
-		t.Errorf("start --service browser under lan and Docker: exit %d\n%s%s", code, stdout, stderr)
 	}
 }
 
@@ -12172,311 +11957,6 @@ func TestStatusBilling(t *testing.T) {
 	}
 }
 
-func TestDiscoveryFileTracksStacks(t *testing.T) {
-	// The discovery export view rides every stack mutation — local start,
-	// codespace start, delete — and is endpoints only, never a secret. The
-	// Browser mounts its directory read-only.
-	s := newCodespaceScenario(t)
-	disc := func() string {
-		b, _ := os.ReadFile(filepath.Join(stateHomeFor(s.home), "discovery", "kbs.json"))
-		return string(b)
-	}
-
-	if _, stderr, code := s.run(t, "start", "--runtime", "container"); code != 0 {
-		t.Fatalf("local start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	mustContain(t, "local entry", disc(),
-		`"host": "localhost"`, `"port": 4000`, `"placement": "local"`,
-		`"did": "did:web:example.github.io:test-kb"`, `"siteName": "Test Knowledge Base"`,
-		`"managedBy": "xynolog-launcher"`)
-	// The Browser mounts the directory, read-only.
-	mustContain(t, "browser mount", s.argv(t), asThisSystemRuns("-v <state-home>/discovery:/discovery:ro"))
-
-	// Codespace start adds its forward (local holds 4000 → allocated 4001).
-	if _, stderr, code := s.run(t, "start", "--runtime", "codespace"); code != 0 {
-		t.Fatalf("codespace start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	mustContain(t, "codespace entry", disc(),
-		`"port": 4001`, `"placement": "codespace"`, `"repo": "pingel-org/foo-kb"`)
-
-	// Secrets never travel: the view is endpoints and identity only.
-	for _, banned := range []string{"password", "op://", "apiKey", "secret"} {
-		if strings.Contains(disc(), banned) {
-			t.Errorf("discovery view leaked %q:\n%s", banned, disc())
-		}
-	}
-
-	// Deleting the codespace stack removes its entry; the local one remains.
-	if _, _, code := s.run(t, "stop", "--repo", csRepo, "--delete"); code != 0 {
-		t.Fatal("delete")
-	}
-	if strings.Contains(disc(), "codespace") {
-		t.Errorf("deleted stack still advertised:\n%s", disc())
-	}
-	mustContain(t, "local survives", disc(), `"placement": "local"`)
-
-	// Stopping the last stack leaves an EMPTY list — an absent file is
-	// ambiguous; an empty list says the launcher manages nothing.
-	if _, _, code := s.run(t, "stop", "--runtime", "container"); code != 0 {
-		t.Fatal("local stop")
-	}
-	mustContain(t, "empty view", disc(), `"kbs": []`)
-}
-
-func TestDiscoveryOneEntryPerAddress(t *testing.T) {
-	// A published entry is a promise about what lives at an address, and only
-	// one process can bind a port — so two entries claiming one address means
-	// at most one promise is true: with a local stack on :4000 and a codespace
-	// forward record that claims :4000 both published, the Browser renders
-	// the user's own KB under the other repo's name.
-	//
-	// The sequence below produces that record shape: dropCollidingForwards
-	// kills a forward the local stack needs and zeroes its PID, but KEEPS
-	// ForwardPort — a record the writer must not publish as a live address.
-	s := newCodespaceScenario(t)
-	discPath := filepath.Join(stateHomeFor(s.home), "discovery", "kbs.json")
-	entries := func(t *testing.T) []struct {
-		Port      int    `json:"port"`
-		Placement string `json:"placement"`
-		Repo      string `json:"repo"`
-	} {
-		t.Helper()
-		var doc struct {
-			Kbs []struct {
-				Port      int    `json:"port"`
-				Placement string `json:"placement"`
-				Repo      string `json:"repo"`
-			} `json:"kbs"`
-		}
-		b, err := os.ReadFile(discPath)
-		if err != nil {
-			t.Fatalf("discovery view: %v", err)
-		}
-		if err := json.Unmarshal(b, &doc); err != nil {
-			t.Fatalf("discovery view is not valid JSON: %v\n%s", err, b)
-		}
-		return doc.Kbs
-	}
-
-	// The codespace forward takes :4000 first — nothing else holds it.
-	if _, stderr, code := s.run(t, "start", "--runtime", "codespace"); code != 0 {
-		t.Fatalf("codespace start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	if got := entries(t); len(got) != 1 || got[0].Port != 4000 || got[0].Placement != "codespace" {
-		t.Fatalf("want the forward published on :4000, got %+v", got)
-	}
-
-	// The local stack now needs :4000. The forward is dropped for it — and
-	// after this, exactly one thing answers there.
-	if _, stderr, code := s.run(t, "start", "--runtime", "container"); code != 0 {
-		t.Fatalf("local start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	got := entries(t)
-	claims := 0
-	for _, e := range got {
-		if e.Port == 4000 {
-			claims++
-			if e.Placement != "local" {
-				t.Errorf("the stack that actually holds :4000 must be the one published, got %+v", e)
-			}
-		}
-	}
-	if claims != 1 {
-		t.Errorf("want exactly one entry claiming :4000, got %d:\n%+v", claims, got)
-	}
-
-	// Stopping the local stack frees the address, but the dropped forward is
-	// not running either — its record still carries the port. An address
-	// nothing is serving must not be advertised as reachable.
-	if _, stderr, code := s.run(t, "stop", "--runtime", "container"); code != 0 {
-		t.Fatalf("local stop: exit %d\nstderr:\n%s", code, stderr)
-	}
-	for _, e := range entries(t) {
-		if e.Port == 4000 {
-			t.Errorf("a dropped forward is still advertised at :4000:\n%+v", entries(t))
-		}
-	}
-}
-
-func TestDiscoveryPublishesOneKBInTwoPlaces(t *testing.T) {
-	// A did identifies a KNOWLEDGE BASE, not a running copy of one, so two
-	// entries sharing a did is normal and will be COMMON: a local clone and a
-	// codespace of the same repo are one KB reachable at two addresses. The
-	// address is what is unique; the identity deliberately is not.
-	//
-	// This pins the launcher against the tempting inverse — "one entry per
-	// identity" — which would silently hide whichever copy lost the tie, and
-	// against a consumer assuming did is a primary key.
-	s := newCodespaceScenario(t)
-	// The codespace's committed identity is the SAME KB as the local clone.
-	s.extraEnv = append(s.extraEnv,
-		"FAKERT_GH_KBCONFIG="+remoteProjectFile("example.github.io:test-kb"))
-
-	if _, stderr, code := s.run(t, "start", "--runtime", "container"); code != 0 {
-		t.Fatalf("local start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	if _, stderr, code := s.run(t, "start", "--runtime", "codespace"); code != 0 {
-		t.Fatalf("codespace start: exit %d\nstderr:\n%s", code, stderr)
-	}
-
-	var doc struct {
-		Kbs []struct {
-			Port      int    `json:"port"`
-			Placement string `json:"placement"`
-			Did       string `json:"did"`
-		} `json:"kbs"`
-	}
-	b, err := os.ReadFile(filepath.Join(stateHomeFor(s.home), "discovery", "kbs.json"))
-	if err != nil {
-		t.Fatalf("discovery view: %v", err)
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		t.Fatalf("discovery view: %v\n%s", err, b)
-	}
-	const did = "did:web:example.github.io:test-kb"
-	byPlacement := map[string]int{}
-	for _, e := range doc.Kbs {
-		if e.Did != did {
-			t.Errorf("entry does not carry the shared identity: %+v", e)
-		}
-		byPlacement[e.Placement] = e.Port
-	}
-	if len(doc.Kbs) != 2 {
-		t.Fatalf("one KB in two places must publish two entries, got %d:\n%s", len(doc.Kbs), b)
-	}
-	if byPlacement["local"] == 0 || byPlacement["codespace"] == 0 {
-		t.Errorf("want both a local and a codespace entry, got %+v", doc.Kbs)
-	}
-	if byPlacement["local"] == byPlacement["codespace"] {
-		t.Errorf("two copies of one KB must still hold distinct addresses: %+v", doc.Kbs)
-	}
-}
-
-func TestBrowserLifecycle(t *testing.T) {
-	// The Browser keeps a record of its own, apart from the stack's. Start
-	// ensures it; stop takes it down with the stack; a start that finds one
-	// running as its record says KEEPS it; a stale image is restarted;
-	// --service browser stops it alone.
-	s := newScenario(t, "container")
-	if _, stderr, code := s.run(t, "start"); code != 0 {
-		t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	// The record is machine-level, not a stack service. Asserted on the
-	// PARSED shape, not a substring: the machine-level record and a stack
-	// service would both be named "browser", so a substring check cannot say
-	// WHERE it appeared — it would pass while the Browser sat in the wrong
-	// place, or contradict itself.
-	rec, _ := os.ReadFile(statePathFor(s.home))
-	var placement struct {
-		Shared map[string]json.RawMessage `json:"shared"`
-		Stacks map[string]struct {
-			Services map[string]json.RawMessage `json:"services"`
-		} `json:"stacks"`
-	}
-	if err := json.Unmarshal(rec, &placement); err != nil {
-		t.Fatalf("stack.json: %v", err)
-	}
-	if _, ok := placement.Shared["xynolog-browser"]; !ok {
-		t.Errorf("no machine-level browser record:\n%s", rec)
-	}
-	if _, wrong := placement.Stacks[localKey].Services["browser"]; wrong {
-		t.Errorf("browser recorded as a stack service:\n%s", rec)
-	}
-	// The stack's port claims must NOT include the Browser's 3000 — stop
-	// verifies release of stack ports, and the Browser keeps running.
-	// Assert on the PARSED claims, not a raw substring: a nanosecond
-	// startedAt can contain "3000".
-	var claims struct {
-		Stacks map[string]struct {
-			Ports []int `json:"ports"`
-		} `json:"stacks"`
-	}
-	if err := json.Unmarshal(rec, &claims); err != nil {
-		t.Fatalf("stack.json: %v", err)
-	}
-	for _, p := range claims.Stacks[localKey].Ports {
-		if p == 3000 {
-			t.Errorf("browser port recorded among the stack's claims:\n%s", rec)
-		}
-	}
-
-	// The first start ran the verified image, by its digest.
-	var ran struct {
-		Shared map[string]struct {
-			Image string `json:"image"`
-		} `json:"shared"`
-	}
-	if err := json.Unmarshal(rec, &ran); err != nil || !strings.HasPrefix(ran.Shared["xynolog-browser"].Image, "ghcr.io/xynolog/xynolog-browser:"+imagesRelease+"@sha256:") {
-		t.Fatalf("the Browser was recorded as %q (%v): want the verified image, by its digest", ran.Shared["xynolog-browser"].Image, err)
-	}
-
-	// Stop: the stack and the Browser both, and both records. Slice the
-	// argv to THIS command — start's own restart branch legitimately
-	// stop/rm's a stale browser earlier in the log.
-	preStop := s.mustLog(t)
-	stdout, stderr, code := s.run(t, "stop", "--runtime", "container")
-	if code != 0 {
-		t.Fatalf("stop: exit %d\nstderr:\n%s", code, stderr)
-	}
-	mustContain(t, "stop stdout", stdout, "Browser stopped")
-	stopArgv := strings.TrimPrefix(string(s.mustLog(t)), string(preStop))
-	mustContain(t, "stop argv", stopArgv, "container stop xynolog-browser", "container rm xynolog-browser")
-	if left, err := os.ReadFile(statePathFor(s.home)); !os.IsNotExist(err) {
-		t.Errorf("stack.json after a stop: %v\n%s", err, left)
-	}
-
-	// A start after the stop finds no record, so it runs the Browser afresh
-	// and records it.
-	if _, stderr, code := s.run(t, "start"); code != 0 {
-		t.Fatalf("start after the stop: exit %d\nstderr:\n%s", code, stderr)
-	}
-
-	// A start that finds a current Browser running as its record says KEEPS
-	// it: no churn. The fake runtime reports the reference the first start
-	// ran.
-	s.extraEnv = append(s.extraEnv,
-		"FAKERT_STATE_browser=running",
-		"FAKERT_IMAGE_browser="+ran.Shared["xynolog-browser"].Image)
-	before := s.mustLog(t)
-	stdout, stderr, code = s.run(t, "start")
-	if code != 0 {
-		t.Fatalf("keeping start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	fresh := strings.TrimPrefix(string(s.mustLog(t)), string(before))
-	mustContain(t, "keep message", stdout+stderr, "Browser already running")
-	if strings.Contains(fresh, "run -d --name xynolog-browser") {
-		t.Errorf("current Browser was churned:\n%s", fresh)
-	}
-
-	// Stale image (reference differs), its record otherwise agreeing:
-	// restart.
-	for i, e := range s.extraEnv {
-		if strings.HasPrefix(e, "FAKERT_IMAGE_browser=") {
-			s.extraEnv[i] = "FAKERT_IMAGE_browser=ghcr.io/xynolog/xynolog-browser:old"
-		}
-	}
-	before = s.mustLog(t)
-	stdout, stderr, code = s.run(t, "start")
-	if code != 0 {
-		t.Fatalf("stale-image start: exit %d\nstderr:\n%s", code, stderr)
-	}
-	fresh = strings.TrimPrefix(string(s.mustLog(t)), string(before))
-	if !strings.Contains(fresh, "run -d --name xynolog-browser") {
-		t.Errorf("stale Browser was not restarted:\n%s", fresh)
-	}
-
-	// The explicit off-switch stops it and clears the record.
-	stdout, _, code = s.run(t, "stop", "--service", "browser")
-	if code != 0 {
-		t.Fatalf("stop --service browser: exit %d", code)
-	}
-	mustContain(t, "off-switch", stdout, "Browser stopped")
-	rec, _ = os.ReadFile(statePathFor(s.home))
-	if strings.Contains(string(rec), `"browser"`) {
-		t.Errorf("browser record survived its explicit stop:\n%s", rec)
-	}
-}
-
 // --- xynolog init ---
 
 func TestInitBirthsIdentity(t *testing.T) {
@@ -13146,11 +12626,11 @@ func TestLogsDiscovery(t *testing.T) {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	// Discovery probes run in the launcher's order, Podman before Docker; the
-	// eight follows launch concurrently, so assert the probe prefix exactly
+	// seven follows launch concurrently, so assert the probe prefix exactly
 	// and the follow set order-independently.
 	lines := strings.Split(strings.TrimRight(s.argv(t), "\n"), "\n")
-	if len(lines) != 11 {
-		t.Fatalf("want 11 invocations (3 probes + 8 follows), got %d:\n%s", len(lines), s.argv(t))
+	if len(lines) != 10 {
+		t.Fatalf("want 10 invocations (3 probes + 7 follows), got %d:\n%s", len(lines), s.argv(t))
 	}
 	if lines[0] != "container list" || lines[1] != "podman ps --format {{.Names}}" || lines[2] != "docker ps --format {{.Names}}" {
 		t.Errorf("wrong discovery probes:\n%s", s.argv(t))
@@ -13158,7 +12638,6 @@ func TestLogsDiscovery(t *testing.T) {
 	follows := append([]string{}, lines[3:]...)
 	sort.Strings(follows)
 	want := []string{
-		"docker logs --follow xynolog-browser",
 		"docker logs --follow xynolog-example.github.io-test-kb-archivist",
 		"docker logs --follow xynolog-example.github.io-test-kb-dispatcher",
 		"docker logs --follow xynolog-example.github.io-test-kb-gateway",
@@ -13172,13 +12651,12 @@ func TestLogsDiscovery(t *testing.T) {
 	}
 	// Streams: [svc]-prefixed, stderr kept in-stream (crash traces live there).
 	mustContain(t, "stdout", stdout,
-		"Following gateway · worker · smelter · weaver · archivist · librarian · dispatcher · browser",
+		"Following gateway · worker · smelter · weaver · archivist · librarian · dispatcher",
 		"[gateway] gateway out",
 		"[gateway] gateway err",
 		"[worker] worker out",
 		"[smelter] smelter err",
 		"[weaver] weaver out",
-		"[browser] browser err",
 	)
 }
 
@@ -14264,6 +13742,22 @@ func TestStartKeycloakIdentityBoot(t *testing.T) {
 	if got := strings.TrimSpace(string(cc)); !strings.HasPrefix(got, "xynolog-") {
 		t.Errorf("preflight presented an unexpected client id: %q", got)
 	}
+}
+
+// A realm made by hand, or by an earlier launcher, may pin the port of the
+// loopback address a sign-in's answer goes to. An application, which takes
+// whatever port is free, could sign nobody in there, so a start says so; the
+// terminal signs in with no such address, so the start goes on.
+func TestAStartWarnsOfARealmThatPinsTheLoopbackPort(t *testing.T) {
+	s := newScenario(t, "container")
+	s.extraEnv = append(s.extraEnv, "FAKERT_PIN_REDIRECT_PORT=1")
+	stdout, stderr, code := s.run(t, "start")
+	if code != 0 {
+		t.Fatalf("start: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	mustContain(t, "the start's warning", stdout+stderr, xynolog.BrowserClientID,
+		"the realm will not redirect to http://localhost:61234/callback (HTTP 400) or to http://127.0.0.1:61234/callback (HTTP 400)",
+		"Run `xynolog identity sync`")
 }
 
 // externalIssuer: the fixture's KnowledgeBase trusting an issuer on a host the

@@ -140,7 +140,7 @@ func attestedImages(t *testing.T) map[string][]string {
 }
 
 // THE GATE ON THE SIGNER THE LAUNCHER TRUSTS: the launcher runs an image of
-// Xynolog's only when the workflow xynologWorkflow names signed its build
+// Xynolog's only when the workflow xynologRelease names signed its build
 // provenance, and a compiled launcher cannot read the workflows to ask. So
 // they are asked here: each of Xynolog's images is attested by exactly one
 // workflow, the one the launcher names. A publish workflow renamed, an image
@@ -148,6 +148,7 @@ func attestedImages(t *testing.T) map[string][]string {
 // not as a launcher that refuses the release's images.
 func TestEachImageIsAttestedByTheWorkflowTheLauncherTrusts(t *testing.T) {
 	attested := attestedImages(t)
+	want := []string{xynologRelease.Workflow}
 	images := 0
 	for _, d := range serviceDescriptors {
 		if d.driver != driverXynolog {
@@ -155,9 +156,8 @@ func TestEachImageIsAttestedByTheWorkflowTheLauncherTrusts(t *testing.T) {
 		}
 		images++
 		image := strings.TrimSuffix(xynologImage(d.role, "latest"), ":latest")
-		want := xynologWorkflow(d.role)
-		if got := attested[image]; !slices.Equal(got, []string{want}) {
-			t.Errorf("the launcher runs %s only when %s signed it, and the workflows attesting it are %v", image, want, got)
+		if got := attested[image]; !slices.Equal(got, want) {
+			t.Errorf("the launcher runs %s only when %s signed it, and the workflows attesting it are %v", image, xynologRelease.Workflow, got)
 		}
 	}
 	if images == 0 {

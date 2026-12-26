@@ -27,11 +27,11 @@ import (
 // which owns auth and the tunnel client.
 
 // kbRemotePort: the KB (gateway) port inside a codespace — one of the two a
-// codespace stack forwards, the other being its issuer's (forwardIssuer). The
-// browser's Knowledge Bases panel connects to KBs by host/port, so one browser
-// works N codespace KBs at once — each stack gets its own local port,
-// canonical 4000 when free, else the lowest free above it. Everything else
-// stays inside the codespace, run by its own launcher.
+// codespace stack forwards, the other being its issuer's (forwardIssuer). A
+// client connects to a KB by host and port, so one machine works N codespace
+// KBs at once — each stack gets its own local port, canonical 4000 when free,
+// else the lowest free above it. Everything else stays inside the codespace,
+// run by its own launcher.
 const kbRemotePort = 4000
 
 // allocatePort picks one of this stack's local ports — its KB (from 4000)
@@ -73,7 +73,7 @@ var repoSlugRe = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 // startCodespace is the whole by-hand `gh` recipe for a codespace-hosted KB
 // as one blocking command, with local-start parity as the contract:
 // preflight, create-or-resume, forward, health-gate, summary-and-exit.
-func startCodespace(u *UI, opts startOptions, browser browserDocument) int {
+func startCodespace(u *UI, opts startOptions) int {
 	// gh is the earliest failure of all — check it before any git or
 	// registry work, so a missing CLI never surfaces as a confusing
 	// downstream error. The one exception is --dry-run: a plan reaches for
@@ -86,8 +86,8 @@ func startCodespace(u *UI, opts startOptions, browser browserDocument) int {
 	// codespace needs are its two forward ports — its KB and its issuer — and
 	// allocatePort skips the local stack's recorded claims, other codespaces'
 	// forwards, and any live holder. So the local KB keeps 4000 and 8080, a
-	// codespace takes 4001 and 8081, and one browser signs in to both from its
-	// Knowledge Bases panel — the point of per-stack ports.
+	// codespace takes 4001 and 8081, and one client signs in to both — the
+	// point of per-stack ports.
 	ss := LoadStackSet()
 
 	// Identity ladder, repo-first (the repo IS the identity; many codespace
@@ -313,32 +313,9 @@ func startCodespace(u *UI, opts startOptions, browser browserDocument) int {
 	fmt.Println()
 	fmt.Printf("%s  %s\n", u.Wrap(AnsiBold+AnsiGreen, "🚀 Xynolog KB is up in codespace "+name), u.Dim("("+took(d)+" to healthy)"))
 	fmt.Println()
-	fmt.Printf("  Xynolog KB         %s %s\n", u.Bold(fmt.Sprintf("http://localhost:%d", kbPort)),
-		u.Dim("(add Host localhost, Port "+fmt.Sprintf("%d", kbPort)+" in the browser's Knowledge Bases panel)"))
+	fmt.Printf("  Xynolog KB         %s %s\n", u.Bold(fmt.Sprintf("http://localhost:%d", kbPort)), u.Dim("(forwarded — a client is given this address)"))
 	if n := newSt.Codespace.KeycloakPort; n != 0 {
 		fmt.Printf("  Issuer             %s %s\n", fmt.Sprintf("http://keycloak.localhost:%d", n), u.Dim("(forwarded — sign-in goes here)"))
-	}
-	// The browser is NOT forwarded — only the KB is. It runs locally and
-	// views any number of KBs. ANY start ensures it, a codespace start
-	// included — but only when a container runtime exists here: codespace
-	// placement must not gain a hard local-runtime requirement.
-	if rts := installedRuntimes(); len(rts) > 0 {
-		bx := &liveExec{u: u, rt: rts[0]}
-		// Non-fatal: the KB is up either way; a browser failure already
-		// warned above the summary.
-		addr, ok := "", true
-		if serviceNeedsAddr("browser", bx.exposure("")) {
-			addr, ok = bx.resolveAddr()
-		}
-		if ok {
-			_ = flowBrowser(bx, addr, browser, false)
-		}
-	}
-	if httpOK(browser.endpoint()) {
-		fmt.Printf("  Xynolog Browser    %s %s\n", u.Bold(browser.endpoint()), u.Dim("(discovery-synced — this KB appears in its panel)"))
-	} else {
-		fmt.Printf("  Xynolog Browser    %s %s\n", u.Bold("xynolog start --service browser"),
-			u.Dim("(no local container runtime found — install one, or browse from another machine)"))
 	}
 	fmt.Println()
 	fmt.Printf("  %s\n", u.Dim("Runs "+repo+" as pushed — local uncommitted changes don't travel."))
@@ -355,6 +332,7 @@ func startCodespace(u *UI, opts startOptions, browser browserDocument) int {
 	// No account exists yet — nothing auto-creates one. This is the actual next
 	// step after a first start, so it leads the follow-ups.
 	fmt.Printf("  First user:    %s\n", u.Bold(useraddHint(repo)))
+	fmt.Printf("  Sign in:       %s\n", u.Bold("xynolog login --repo "+repo))
 	fmt.Printf("  Check health:  %s\n", u.Bold("xynolog status"))
 	fmt.Printf("  Follow logs:   %s %s\n", u.Bold("xynolog logs --repo "+repo), u.Dim("(bare logs when unambiguous)"))
 	// "Halt compute", not "halt billing": stopping halts COMPUTE billing;
@@ -1973,8 +1951,8 @@ func remoteRefused(ghErr string) bool {
 
 // forwardIssuer makes a codespace KB's issuer reachable from this machine.
 // The gateway advertises http://keycloak.localhost:<N>/realms/…, and
-// *.localhost is THIS machine's loopback, so the Browser and `login` reach it
-// only through a forward of <N>:<N> — the same number on both ends, because
+// *.localhost is THIS machine's loopback, so `login` and every client here
+// reach it only through a forward of <N>:<N> — the same number on both ends, because
 // an issuer is one URL and a token's `iss` must match it. <N> is this
 // stack's: kept while free, else allocated like the KB's port; when the
 // codespace runs Keycloak on another, its own launcher restarts the stack

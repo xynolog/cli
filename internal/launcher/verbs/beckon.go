@@ -22,7 +22,7 @@ const beckonUsage = `Usage: xynolog beckon --resource <resourceId> [--annotation
        xynolog beckon <resourceId> [<annotationId>] [--sparkle]
 
 Draw attention to a resource (or one annotation in it) for anyone watching
-this KB in a Browser.
+this KB.
 
 Options:
   --resource <id>      The resource to point at (required; bare: first)

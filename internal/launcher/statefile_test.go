@@ -3,6 +3,7 @@ package launcher
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
@@ -43,20 +44,33 @@ func TestAbsentRecordIsACleanEmptySet(t *testing.T) {
 	}
 }
 
-// An empty set with a Browser record is what survives a full stop — valid,
-// and the reason "no stacks" cannot simply mean "unreadable".
-func TestEmptySetWithABrowserRecordIsReadable(t *testing.T) {
+// An empty set with a shared container's record is what a machine with no stack
+// and a container still running has — valid, and the reason "no stacks" cannot
+// simply mean "unreadable". The container may be one another version of the
+// launcher started, that no role of this one runs in, as the Browser's of
+// 26.12.1 is: its record is kept, and it is listed after every container this
+// version runs, so what stops them reaches it too.
+func TestARecordOfAContainerAnotherVersionStartedIsKept(t *testing.T) {
 	p := recordPath(t)
-	body := `{"schema":3,"stacks":{},"shared":{"xynolog-browser":{"container":"xynolog-browser","id":"bid","endpoint":"http://localhost:3000"}}}`
+	body := `{"schema":3,"stacks":{},"shared":{` +
+		`"xynolog-browser":{"container":"xynolog-browser","id":"bid","endpoint":"http://localhost:3000"},` +
+		`"xynolog-worker":{"container":"xynolog-worker","id":"wid"}}}`
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ss := LoadStackSet()
 	if ss.unreadable != nil {
-		t.Fatalf("a stopped machine's record refused: %v", ss.unreadable)
+		t.Fatalf("a machine with no stack has its record refused: %v", ss.unreadable)
 	}
 	if b := ss.Shared["xynolog-browser"]; b == nil || b.ID != "bid" {
-		t.Errorf("browser record lost: %+v", ss.Shared)
+		t.Errorf("the record of another version's container is lost: %+v", ss.Shared)
+	}
+	if got := unplacedShared(ss); !slices.Equal(got, []string{"xynolog-browser"}) {
+		t.Errorf("the containers no role runs in are %v, want xynolog-browser alone", got)
+	}
+	ours := sharedContainers(&StackSet{})
+	if got, want := sharedContainers(ss), append(ours, "xynolog-browser"); !slices.Equal(got, want) {
+		t.Errorf("the shared containers are %v, want %v", got, want)
 	}
 }
 
