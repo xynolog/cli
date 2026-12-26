@@ -100,11 +100,7 @@ func TestAnUploadStatesWhatItsCallerNamed(t *testing.T) {
 	for _, naming := range namings {
 		t.Run(naming.name, func(t *testing.T) {
 			gateway := newGatewayStub(t, func(string) bool { return true })
-			gatewayFixture(t, gateway)
-			root := t.TempDir()
-			stack := localStack(launcher.ServiceState{Endpoint: gateway.URL + "/api/health"})
-			stack.KBRoot = root
-			recordStacks(t, stack)
+			root := uploadingFrom(t, gateway)
 			args := naming.flags
 			for _, name := range []string{"one.md", "two.md"} {
 				file := filepath.Join(root, name)

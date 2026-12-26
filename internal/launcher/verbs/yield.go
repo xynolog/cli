@@ -309,25 +309,20 @@ func yieldOne(u *launcher.UI, c *launcher.VerbClient, root, up, name string, ins
 		u.Ok("Yielded: %s → %s", up, created.ResourceId)
 		return 0
 	}
-	var rej *launcher.SessionRejected
-	var refused *xynolog.TransportError
 	refusal := c.Refusal(err)
-	switch {
-	case errors.As(refusal, &rej):
+	var rej *launcher.SessionRejected
+	if errors.As(refusal, &rej) {
 		return launcher.RejectedFail(u, "yield", rej)
-	case errors.As(refusal, &refused) && refused.Code == api.TransportErrorCodeBadRequest:
-		u.Fail("Gateway rejected %s: %s", up, refused.Message)
-	case errors.As(refusal, &refused):
-		if status, answered := refused.Status(); answered {
-			u.Fail("Upload of %s failed: HTTP %d.", up, status)
-			break
-		}
-		u.Fail("Gateway unreachable: %v", refusal)
-		fmt.Fprintln(os.Stderr, "  Is the stack up?  xynolog status")
-	default:
-		u.Fail("Gateway unreachable: %v", refusal)
-		fmt.Fprintln(os.Stderr, "  Is the stack up?  xynolog status")
 	}
+	var refused *xynolog.TransportError
+	if errors.As(refusal, &refused) {
+		if _, answered := refused.Status(); answered {
+			u.Fail("Upload of %s failed: %s", up, refused.Message)
+			return 1
+		}
+	}
+	u.Fail("Gateway unreachable: %v", refusal)
+	fmt.Fprintln(os.Stderr, "  Is the stack up?  xynolog status")
 	return 1
 }
 
