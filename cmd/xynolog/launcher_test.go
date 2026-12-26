@@ -3129,7 +3129,10 @@ func TestEachKnowledgeBaseRunsOnAPortBlockOfItsOwn(t *testing.T) {
 	if !strings.Contains(firstStart, "-p 192.168.64.1:4222:4222") || !strings.Contains(firstStart, "-p 192.168.64.1:6330:6333") {
 		t.Errorf("the first knowledge base's start is not on block 0, beside the machine's Qdrant:\n%s", firstStart)
 	}
-	mustContain(t, "the first knowledge base's start", firstStart, "-e NEO4J_initial_dbms_default__database="+firstsDatabase+" ")
+	mustContain(t, "the first knowledge base's start", firstStart, "-e NEO4J_initial_dbms_default__database="+firstsDatabase+" ",
+		// Neo4j tells whoever opens its page where its Bolt is: at the port
+		// published to a person, and not at the containers' side of it.
+		"-e NEO4J_server_bolt_advertised__address=localhost:7687 ")
 	for _, staged := range []string{"weaver.json", "librarian.json"} {
 		mustContain(t, "the first start's "+staged, stagedFile(t, s, staged), `"database": "`+firstsDatabase+`"`)
 	}
@@ -3162,7 +3165,8 @@ func TestEachKnowledgeBaseRunsOnAPortBlockOfItsOwn(t *testing.T) {
 	mustContain(t, "the second start's librarian.json", stagedFile(t, s, "librarian.json"),
 		"bolt://192.168.64.1:17697", "http://192.168.64.1:8080/realms/example.github.io-other-kb", `"port": 24113`)
 	mustContain(t, "the second start's dispatcher.json", stagedFile(t, s, "dispatcher.json"), "192.168.64.1:4232")
-	mustContain(t, "the second knowledge base's start", second, "-e NEO4J_initial_dbms_default__database="+othersDatabase+" ")
+	mustContain(t, "the second knowledge base's start", second, "-e NEO4J_initial_dbms_default__database="+othersDatabase+" ",
+		"-e NEO4J_server_bolt_advertised__address=localhost:7697 ")
 	for _, staged := range []string{"weaver.json", "librarian.json"} {
 		mustContain(t, "the second start's "+staged, stagedFile(t, s, staged), `"database": "`+othersDatabase+`"`)
 	}
