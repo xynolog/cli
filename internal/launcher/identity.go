@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	xynolog "github.com/xynolog/sdk/go"
@@ -18,22 +19,19 @@ import (
 const (
 	keycloakAdminUser = "admin"
 
-	// serviceRole: what a service's token carries, in a FLAT `roles` array,
-	// for the archivist to admit it to its read path. Flat and
-	// vendor-neutral by design — the gateway's verification path names no
-	// Keycloak structure, so an operator federating another issuer maps their
-	// own groups into the same claim. Must equal SERVICE_ROLE in
-	// packages/rust/sdk/src/roles.rs (npm run lint:service-role holds them together).
+	// rolesClaim: where a token carries its account's roles, a FLAT array.
+	// Flat and vendor-neutral by design — the gateway's verification path
+	// names no Keycloak structure, so an operator federating another issuer
+	// maps their own groups into the same claim.
+	rolesClaim = "roles"
+
+	// serviceRole: carried by the account of each of the stack's own services,
+	// and by no worker's.
 	serviceRole = "xynolog-service"
 
-	// workerRole: the realm role marking a client permitted to CLAIM JOBS.
-	// Granted only to the worker client here; a deployment running FOREIGN
-	// workers grants it to their clients the same way, and the dispatcher's
-	// authorization is unchanged. Distinct from serviceRole, which
-	// every service client carries: service-ness is the floor, worker-ness the
-	// finer grant. Authorizing a job:claim by this ROLE — not by matching the
-	// worker's client id — is what lets a foreign worker claim. Must equal
-	// WORKER_ROLE in packages/rust/sdk/src/roles.rs (held by lint:service-role).
+	// workerRole: the one role a worker's account carries, by which the
+	// dispatcher admits its job:claim. The role and not the client's id, so a
+	// worker somebody else runs claims by the same grant.
 	workerRole = "xynolog-worker"
 
 	// kindClaim, agentKind: the claim that marks an agent's account, and what
@@ -41,9 +39,13 @@ const (
 	// a person's never does. It is a kind, not a role: roles are capabilities,
 	// granted to people and agents alike, so none can say which an account is.
 	// The realm stamps it, so it is the issuer's word, checked as the token is.
-	// Held to the fake runtime's issuer by lint:service-role.
 	kindClaim = "kind"
 	agentKind = "agent"
+
+	// nameClaim: OpenID Connect's own claim for what somebody is called. The
+	// gateway tells the record what a worker is called by it, as it does for a
+	// person.
+	nameClaim = "name"
 
 	// keycloakAccessTokenLifespan: how long an access token the realm mints
 	// stays valid, in seconds.
@@ -60,6 +62,10 @@ const (
 	// a different one changes it.
 	keycloakAccessTokenLifespan = 300
 )
+
+// xynologRoles: every role Xynolog gives a meaning to. Protocol states them,
+// with rolesClaim, kindClaim and agentKind, in tables/principals/roles.json.
+var xynologRoles = []string{serviceRole, workerRole}
 
 // splitIssuer: the host, port and path of an issuer URL, as a document states
 // one.
@@ -179,58 +185,114 @@ func serviceClientID(svc string) string {
 	return "xynolog-" + svc
 }
 
-// serviceRoles: the flat `roles` a service client's token carries. Every
-// service client gets serviceRole; the worker ALSO gets workerRole, which the
-// gateway stamps on what it emits, and by which the dispatcher admits its
-// job:claim. A deployment running foreign workers grants workerRole to their
-// clients the same way.
-//
-// The ONE statement of which client carries which role: the realm document
-// renders it (serviceRolesClaim), the preflight asks a minted token for every
-// entry, and `identity sync` reconciles an older realm's mapper to it.
-func serviceRoles(svc string) []string {
-	roles := []string{serviceRole}
+// accountRoles: the roles svc's account carries, and it carries no other of
+// xynologRoles. The ONE statement of which account holds which: the realm
+// document stamps it, a start brings an older realm to it, and the preflight
+// asks a minted token for each and for none besides.
+func accountRoles(svc string) []string {
 	if svc == "worker" {
-		roles = append(roles, workerRole)
+		return []string{workerRole}
 	}
-	return roles
+	return []string{serviceRole}
 }
 
-// serviceRolesClaim: serviceRoles as the JSON array the hardcoded-claim mapper
-// stamps (jsonType JSON).
-func serviceRolesClaim(svc string) string {
-	b, _ := json.Marshal(serviceRoles(svc))
-	return string(b)
+// rolesOfOthers: the roles of xynologRoles that svc's account does not carry.
+func rolesOfOthers(svc string) []string {
+	return slices.DeleteFunc(slices.Clone(xynologRoles), func(role string) bool {
+		return slices.Contains(accountRoles(svc), role)
+	})
 }
 
-// serviceRoleMapperName: the roles mapper on every service client, under the
-// name the admin API lists it by — how `identity sync` finds it on a client
-// that already exists.
-const serviceRoleMapperName = "xynolog service role"
+// The mappers that stamp an account's claims, under the names the admin API
+// lists them by. A realm's first start gave its mappers these names, and by
+// them a later one finds them, so they do not change.
+const (
+	serviceRoleMapperName = "xynolog service role"
+	agentKindMapperName   = "xynolog agent kind"
+	workerNameMapperName  = "xynolog worker name"
+)
 
-// agentKindMapperName: the mapper stamping kindClaim on every service client,
-// under the name the admin API lists it by.
-const agentKindMapperName = "xynolog agent kind"
+// stampedClaim: one claim the realm puts into an account's token, whatever
+// the account's owner says of itself: a hardcoded-claim mapper on its client.
+type stampedClaim struct {
+	mapper   string // the mapper's name
+	claim    string
+	value    string // as the mapper holds it, read by jsonType
+	jsonType string // Keycloak's: String, or JSON
+}
+
+// rendered: the mapper, as the realm document and the admin API take it.
+func (c stampedClaim) rendered() map[string]any {
+	return map[string]any{
+		"name":            c.mapper,
+		"protocol":        "openid-connect",
+		"protocolMapper":  hardcodedClaimMapper,
+		"consentRequired": false,
+		"config": map[string]string{
+			"claim.name":         c.claim,
+			"claim.value":        c.value,
+			"jsonType.label":     c.jsonType,
+			"access.token.claim": "true",
+			"id.token.claim":     "false",
+		},
+	}
+}
+
+// shown: value, a claim's of c's type, as a person reads it.
+func (c stampedClaim) shown(value string) string {
+	if c.jsonType == "String" {
+		return strconv.Quote(value)
+	}
+	return value
+}
+
+const hardcodedClaimMapper = "oidc-hardcoded-claim-mapper"
+
+// accountClaims: what the token of svc's account says of it — its roles, and
+// that it is an agent's. An operator creating the client IS the assertion that
+// this process is what the client says, and a hardcoded claim says so without
+// a realm role to create and assign beside it.
+func accountClaims(svc string) []stampedClaim {
+	roles, _ := json.Marshal(accountRoles(svc))
+	return []stampedClaim{
+		{serviceRoleMapperName, rolesClaim, string(roles), "JSON"},
+		{agentKindMapperName, kindClaim, agentKind, "String"},
+	}
+}
+
+// workerClaims: what the token of the worker admitted under label says of it,
+// what the worker is called included. A knowledge base's issuer decides that,
+// and a worker says no name of its own.
+func workerClaims(label string) []stampedClaim {
+	return append(accountClaims("worker"), stampedClaim{workerNameMapperName, nameClaim, workerClientID(label), "String"})
+}
 
 // serviceAccountClient: a confidential client that can obtain a token for
 // ITSELF (the client-credentials grant) and nothing else — no browser flow, no
 // password grant, no user behind it.
-//
-// Three mappers ride on it. The audience mapper is the same one the public
-// clients carry, so the gateway's audience check passes. The roles mapper
-// hardcodes the service's roles: an operator creating this client IS the
-// assertion that this process is one of the stack's services, and a hardcoded
-// claim says that without needing a realm role created and assigned in the
-// same import. The kind mapper marks the account an agent's (kindClaim).
 func serviceAccountClient(svc, secret, audience string) map[string]any {
-	return accountClient(serviceClientID(svc), "Xynolog "+svc, map[string]any{"secret": secret}, audience, serviceRolesClaim(svc))
+	return accountClient(serviceClientID(svc), "Xynolog "+svc, map[string]any{"secret": secret}, audience, accountClaims(svc))
 }
 
 // accountClient: a confidential client that obtains a token for itself and
-// nothing else, proving itself as proof says (a secret, or a key: workerClient),
-// with the audience mapper, the hardcoded roles and the agent kind every service
-// account carries.
-func accountClient(clientID, name string, proof map[string]any, audience, rolesClaim string) map[string]any {
+// nothing else, proving itself as proof says (a secret, or a key: workerClient).
+// Its mappers stamp the audience the public clients' tokens carry too, which
+// the gateway checks, and claims.
+func accountClient(clientID, name string, proof map[string]any, audience string, claims []stampedClaim) map[string]any {
+	mappers := []map[string]any{{
+		"name":            "gateway audience",
+		"protocol":        "openid-connect",
+		"protocolMapper":  "oidc-audience-mapper",
+		"consentRequired": false,
+		"config": map[string]string{
+			"included.custom.audience": audience,
+			"access.token.claim":       "true",
+			"id.token.claim":           "false",
+		},
+	}}
+	for _, c := range claims {
+		mappers = append(mappers, c.rendered())
+	}
 	client := map[string]any{
 		"clientId":                  clientID,
 		"name":                      name,
@@ -241,45 +303,7 @@ func accountClient(clientID, name string, proof map[string]any, audience, rolesC
 		"standardFlowEnabled":       false,
 		"implicitFlowEnabled":       false,
 		"directAccessGrantsEnabled": false,
-		"protocolMappers": []map[string]any{
-			{
-				"name":            "gateway audience",
-				"protocol":        "openid-connect",
-				"protocolMapper":  "oidc-audience-mapper",
-				"consentRequired": false,
-				"config": map[string]string{
-					"included.custom.audience": audience,
-					"access.token.claim":       "true",
-					"id.token.claim":           "false",
-				},
-			},
-			{
-				"name":            serviceRoleMapperName,
-				"protocol":        "openid-connect",
-				"protocolMapper":  "oidc-hardcoded-claim-mapper",
-				"consentRequired": false,
-				"config": map[string]string{
-					"claim.name":         "roles",
-					"claim.value":        rolesClaim,
-					"jsonType.label":     "JSON",
-					"access.token.claim": "true",
-					"id.token.claim":     "false",
-				},
-			},
-			{
-				"name":            agentKindMapperName,
-				"protocol":        "openid-connect",
-				"protocolMapper":  "oidc-hardcoded-claim-mapper",
-				"consentRequired": false,
-				"config": map[string]string{
-					"claim.name":         kindClaim,
-					"claim.value":        agentKind,
-					"jsonType.label":     "String",
-					"access.token.claim": "true",
-					"id.token.claim":     "false",
-				},
-			},
-		},
+		"protocolMappers":           mappers,
 	}
 	for k, v := range proof {
 		client[k] = v
@@ -416,11 +440,11 @@ func cliClient(audience string) map[string]any {
 // one with an audience mapper that stamps audience, the KB's resource
 // identifier, into every access token: the value the gateway's verifier checks.
 //
-// A realm Keycloak holds is left as it is, so a second start changes nothing —
-// including the values here. A deployment whose realm predates a change to this
-// function keeps the settings it was created with; `xynolog identity sync`
-// reconciles clients, roles, redirect URIs, web origins and lifetime, and the
-// rest is a console or admin-API job, not a restart.
+// A realm Keycloak holds is not created again, so one that predates a change to
+// this function keeps the settings it was created with, but for its accounts:
+// every start brings those up to date (reconcileAccounts). `xynolog identity
+// sync` reconciles the redirect URIs, the web origins, the implicit flow and
+// the lifetime too, and the rest is a console or admin-API job.
 func keycloakRealmJSON(realm, audience string, browserPort, accessTokenLifespan int, accounts realmAccounts) []byte {
 	browser := browserClient(audience, browserPort)
 	cli := cliClient(audience)

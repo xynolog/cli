@@ -78,7 +78,7 @@ func TestAnUnreachableStoreNamesTheVariableToSet(t *testing.T) {
 			"Or export one yourself:  " + setVarHint(system, "JWT_SECRET", inlineRandomHex(system, 32))},
 	} {
 		var ok bool
-		stderr := captureStderr(t, func() { ok = c.ask() })
+		_, stderr := harness.CaptureOutput(t, func() { ok = c.ask() })
 		if ok {
 			t.Errorf("%s: resolved with its store unreachable", c.what)
 		}

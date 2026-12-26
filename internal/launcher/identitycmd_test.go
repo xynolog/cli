@@ -80,7 +80,7 @@ func TestIdentitySyncCreatesWhatTheRealmLacks(t *testing.T) {
 		harness.MustContainAll(t, "stdout", stdout, "created "+serviceClientID(svc))
 	}
 	harness.MustContainAll(t, "stdout", stdout, "Reconciling realm example.github.io-test-kb", "created,")
-	harness.MustContainAll(t, "stderr", stderr, "Run `xynolog start` again")
+	harness.MustContainAll(t, "stderr", stderr, "until it expires, within 300 seconds")
 	if len(admin.created) != len(accountServices()) {
 		t.Errorf("%d clients created, want one per service (%d)", len(admin.created), len(accountServices()))
 	}
@@ -244,7 +244,7 @@ func TestIdentityGrantRefusesBeforeReachingTheRealm(t *testing.T) {
 }
 
 func TestIdentityRevokeDeletesTheGrant(t *testing.T) {
-	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), grantedRep("alice", anotherWorkerKey(t))))
+	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), workerRep("alice", anotherWorkerKey(t))))
 	root := syncFixture(t, admin)
 
 	code, stdout, stderr := identityOutput(t, "revoke", "alice", "--root", root, "--config", "anthropic")
@@ -259,7 +259,7 @@ func TestIdentityRevokeDeletesTheGrant(t *testing.T) {
 }
 
 func TestIdentityRevokeOfAnUnknownLabelFails(t *testing.T) {
-	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), grantedRep("bob", anotherWorkerKey(t))))
+	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), workerRep("bob", anotherWorkerKey(t))))
 	root := syncFixture(t, admin)
 
 	code, _, stderr := identityOutput(t, "revoke", "alice", "--root", root, "--config", "anthropic")
@@ -334,8 +334,8 @@ func TestIdentityGrantSaysWhatItDid(t *testing.T) {
 		held []map[string]any
 		want string
 	}{
-		{"the same key", []map[string]any{grantedRep("alice", k.registeredKey)}, "alice is already granted this key (" + k.thumbprint + ")"},
-		{"another key", []map[string]any{grantedRep("alice", anotherWorkerKey(t))}, "updated xynolog-worker-alice: key now " + k.thumbprint},
+		{"the same key", []map[string]any{workerRep("alice", k.registeredKey)}, "alice is already granted this key (" + k.thumbprint + ")"},
+		{"another key", []map[string]any{workerRep("alice", anotherWorkerKey(t))}, "updated xynolog-worker-alice: key now " + k.thumbprint},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), c.held...))
@@ -350,7 +350,7 @@ func TestIdentityGrantSaysWhatItDid(t *testing.T) {
 }
 
 func TestIdentityGrantAndRevokeReportARefusedAdminLogin(t *testing.T) {
-	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), grantedRep("alice", anotherWorkerKey(t))))
+	admin := newStubAdmin(t, fixtureKB(t).key(), append(correctRealm(), workerRep("alice", anotherWorkerKey(t))))
 	admin.badLogin = true
 	root := syncFixture(t, admin)
 	for _, args := range [][]string{

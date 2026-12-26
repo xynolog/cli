@@ -97,9 +97,10 @@ type keeper interface {
 // admitter: proves the issuer will admit the services, and the people, BEFORE anything holds a
 // credential or a person is sent to sign in.
 type admitter interface {
-	preflightIdentity(issuerBase, audience string, accounts realmAccounts, wantLifespan, browserPort int, managed bool) bool // the realm honours every service credential AND the clients people sign in through — the Browser's at its document's port — before anything holds one. `managed` = this launcher runs the realm, so `xynolog identity sync` is the repair
-	openAdminToThisMachine(password string)                                                                                  // Keycloak's own admin answers this machine over plain HTTP, whatever address the runtime delivers its connections from
-	createRealm(base, realm, password string, doc []byte) bool                                                               // the knowledge base's realm at the Keycloak the launcher runs, created from doc unless Keycloak holds it
+	preflightIdentity(issuerBase, audience string, accounts realmAccounts, wantLifespan, browserPort int, access realmAccess) bool // the realm honours every service credential AND the clients people sign in through — the Browser's at its document's port — before anything holds one. What `access` this start had to the realm decides which repair a refusal names
+	openAdminToThisMachine(password string)                                                                                        // Keycloak's own admin answers this machine over plain HTTP, whatever address the runtime delivers its connections from
+	createRealm(base, realm, password string, doc []byte) bool                                                                     // the knowledge base's realm at the Keycloak the launcher runs, created from doc unless Keycloak holds it
+	updateAccounts(base, realm, password, audience string, accounts realmAccounts) (access realmAccess, ok bool)                   // Xynolog's own accounts at that realm, the services' and every worker's, brought up to date
 }
 
 // storer: durable state on disk: which mounts a role gets, whose image stamped them, and the
@@ -829,19 +830,20 @@ func (x *liveExec) verifyRemoteModels(role, base, key string, models []string) {
 // private address. Which address this machine's connections arrive from is the
 // runtime's affair: Docker Desktop delivers them from one that is not private,
 // and there every admin call made from here is refused "HTTPS required": the
-// realm a start creates, and `identity sync`'s and `useradd`'s. From inside the container the connection is local,
-// and the change is allowed. The password crosses as the runtime's own environment:
-// named in argv, never valued there.
+// realm a start creates and the accounts it brings up to date, and `identity
+// sync`'s and `useradd`'s. From inside the container the connection is local,
+// and the change is allowed. The password crosses as the runtime's own
+// environment: named in argv, never valued there.
 //
-// Warns rather than refusing: a stack whose realm Keycloak holds runs without
-// the admin, and a realm that must be created refuses the start on its own —
+// Warns rather than refusing: a stack whose realm is held and up to date runs
+// without the admin, and one whose realm is not refuses the start on its own —
 // but this says why first.
 func (x *liveExec) openAdminToThisMachine(password string) {
 	args := append([]string{"exec", "--env", "KC_CLI_PASSWORD", sharedContainer("identity")}, masterRealmOverHTTP()...)
 	x.u.EchoCmd(x.rt, args...)
 	out, err := runCapturedWithEnv([]string{"KC_CLI_PASSWORD=" + password}, x.rt, args...)
 	if err != nil {
-		x.say(sayWarn, "Keycloak's admin is not reachable from this machine, so a realm this start must create, `xynolog useradd` and `xynolog identity sync` will be refused: %v", err)
+		x.say(sayWarn, "Keycloak's admin is not reachable from this machine, so a realm this start must create or bring up to date, `xynolog useradd` and `xynolog identity sync` will be refused: %v", err)
 		if s := strings.TrimSpace(out); s != "" {
 			fmt.Fprintln(os.Stderr, indentLines(s, "    "))
 		}
@@ -861,9 +863,33 @@ func (x *liveExec) createRealm(base, realm, password string, doc []byte) bool {
 	if created {
 		x.say(sayLog, "Realm %s: %s", realm, x.dim("created"))
 	} else {
-		x.say(sayLog, "Realm %s: %s", realm, x.dim("held by Keycloak, left as it is"))
+		x.say(sayLog, "Realm %s: %s", realm, x.dim("held by Keycloak"))
 	}
 	return true
+}
+
+// updateAccounts goes on when Keycloak's admin refuses the start: the accounts
+// may be right as they are, and preflightIdentity asks that next. Once let in,
+// a change that fails refuses the start, since it leaves the accounts half
+// done.
+func (x *liveExec) updateAccounts(base, realm, password, audience string, accounts realmAccounts) (realmAccess, bool) {
+	token, err := adminToken(base, keycloakAdminUser, password)
+	if err != nil {
+		x.say(sayWarn, "Realm %s: whether its accounts are up to date was not looked at: %v", realm, err)
+		return realmClosed, true
+	}
+	rep, err := reconcileAccounts(base, realm, token, audience, accounts, leaveWorkersKey)
+	for _, id := range rep.created {
+		x.say(sayLog, "Realm %s: created %s", realm, id)
+	}
+	for _, change := range rep.updated {
+		x.say(sayLog, "Realm %s: updated %s", realm, change)
+	}
+	if err != nil {
+		x.say(sayFail, "Realm %s: its accounts could not be brought up to date: %v", realm, err)
+		return realmOpened, false
+	}
+	return realmOpened, true
 }
 
 // preflightIdentity refuses the start when the realm will not honour the
@@ -872,61 +898,25 @@ func (x *liveExec) createRealm(base, realm, password string, doc []byte) bool {
 //
 // Refuses rather than warning: proceeding past a known-bad credential produces
 // six services failing to authenticate and a log that explains none of it,
-// while the operator could have been told up front which client and why. The
-// one exception is a finding marked warnOnly — a realm that works but predates
-// a change to the document, where refusing would strand a healthy deployment.
-func (x *liveExec) preflightIdentity(issuerBase, audience string, accounts realmAccounts, wantLifespan, browserPort int, managed bool) bool {
+// while the operator could have been told up front which client and why. Only a
+// realm that works all the same is warned about: a worker nobody named, and a
+// finding marked warnOnly, a client that predates a change to the document.
+func (x *liveExec) preflightIdentity(issuerBase, audience string, accounts realmAccounts, wantLifespan, browserPort int, access realmAccess) bool {
 	findings, observedLifespan := verifyServiceAccounts(issuerBase, audience, accounts)
-	if len(findings) > 0 {
-		x.u.Fail("The issuer does not honour the service-account credentials this start would inject.")
-		for _, f := range findings {
+	var refused []serviceAccountFinding
+	for _, f := range findings {
+		if f.cause == accountUnnamed {
+			x.u.Warn("%s", f.String())
+			continue
+		}
+		refused = append(refused, f)
+	}
+	if len(refused) > 0 {
+		x.u.Fail("This start cannot use the accounts it has at the issuer.")
+		for _, f := range refused {
 			fmt.Fprintln(os.Stderr, "  "+f.String())
 		}
-		fmt.Fprintln(os.Stderr, "")
-		fmt.Fprintln(os.Stderr, "  A realm is created by the FIRST start that finds it absent and never again, so")
-		fmt.Fprintln(os.Stderr, "  a realm created before these clients existed does not have them.")
-		fmt.Fprintln(os.Stderr, "")
-		// The repair, named rather than described — but named as the
-		// COMMANDS TO RUN, in order, with the follow-up: naming a verb
-		// alone leaves the sequence to be inferred.
-		secretFinding := slices.IndexFunc(findings, func(f serviceAccountFinding) bool { return f.svc != "worker" })
-		workerFinding := slices.ContainsFunc(findings, func(f serviceAccountFinding) bool { return f.svc == "worker" })
-		if managed {
-			fmt.Fprintf(os.Stderr, "  Fix it:  %s\n", x.u.Bold("xynolog identity sync"))
-			fmt.Fprintf(os.Stderr, "           %s\n", x.u.Dim("Adds the missing clients, and reconciles an existing one's roles and kind mappers and the worker's key. Touches no accounts."))
-			fmt.Fprintln(os.Stderr, "")
-			fmt.Fprintf(os.Stderr, "  Then:    %s\n", x.u.Bold("xynolog start"))
-			fmt.Fprintf(os.Stderr, "           %s\n", x.u.Dim("This start again, which will then get past this gate."))
-			if secretFinding >= 0 {
-				// The case sync cannot repair, said plainly rather than left for
-				// the operator to discover by looping. On a client that already
-				// exists reconcileServiceClients never reconciles the secret —
-				// it cannot know it — so "already correct" on a secret client
-				// named above is not success, it is the other cause. The
-				// worker's key it does know, and reconciles.
-				fmt.Fprintln(os.Stderr, "")
-				fmt.Fprintln(os.Stderr, "  If sync reports a client above as already correct rather than created, that")
-				fmt.Fprintln(os.Stderr, "  client exists with a DIFFERENT secret, which sync does not change. Delete it")
-				fmt.Fprintln(os.Stderr, "  in the Keycloak admin console and run sync again.")
-			}
-			return false
-		}
-		// Deliberately does NOT mention `xynolog identity sync`, even to rule
-		// it out: it needs an admin password this root never persisted for an
-		// issuer it did not start, and a named command gets skimmed into an
-		// instruction to run it.
-		fmt.Fprintln(os.Stderr, "  This issuer is one you run, so its clients are yours to create.")
-		if secretFinding >= 0 {
-			svc := findings[secretFinding].svc
-			fmt.Fprintln(os.Stderr, "  For each client named above: create it, enable the client-credentials grant,")
-			fmt.Fprintf(os.Stderr, "  and supply its secret as %s — for example %s\n",
-				x.u.Bold("XYNOLOG_OIDC_CLIENT_SECRET_<SERVICE>"),
-				serviceClientSecretEnv(svc)+" for "+serviceClientID(svc)+".")
-		}
-		if workerFinding {
-			fmt.Fprintf(os.Stderr, "  For %s: create it with the signed-JWT client authenticator, enable the\n", serviceClientID("worker"))
-			fmt.Fprintf(os.Stderr, "  client-credentials grant, and register on it the key %s prints.\n", x.u.Bold("xynolog worker key"))
-		}
+		x.sayAccountRepairs(refused, access)
 		return false
 	}
 	x.u.Log("Service accounts: %s", x.u.Dim(fmt.Sprintf("%d verified at the realm", len(secretClients)+1)))
@@ -940,7 +930,7 @@ func (x *liveExec) preflightIdentity(issuerBase, audience string, accounts realm
 		x.u.Warn("This realm mints access tokens that live %ds, but the config asks for %ds.", observedLifespan, wantLifespan)
 		fmt.Fprintln(os.Stderr, "    A realm is created once, by its first start — a lifespan changed afterwards does")
 		fmt.Fprintln(os.Stderr, "    not reach it. The revocation window in force is the realm's, not the config's.")
-		fmt.Fprintln(os.Stderr, "    Change it in the Keycloak console, or `xynolog clean --store identity-store` and start again.")
+		fmt.Fprintln(os.Stderr, "    `xynolog identity sync` sets the realm's to the config's.")
 	}
 
 	// The six machine identities being sound says nothing about whether a
@@ -968,6 +958,71 @@ func (x *liveExec) preflightIdentity(issuerBase, audience string, accounts realm
 	}
 	x.u.Log("Sign-in clients: %s", x.u.Dim(xynolog.BrowserClientID+" and "+xynolog.ScriptClientID+" verified at the realm"))
 	return true
+}
+
+// sayAccountRepairs says what to do about the accounts a start was refused
+// over: the commands to run, in order, for what is wrong with each and for who
+// can put it right. At a realm this start has just brought up to date, only
+// what a start does not change is left. An issuer that did not answer has
+// nothing to repair here.
+//
+// `xynolog identity sync` is named only where it helps. At an issuer somebody
+// else runs it reaches nothing, and a named command gets skimmed into an
+// instruction to run it, even to rule it out.
+func (x *liveExec) sayAccountRepairs(refused []serviceAccountFinding, access realmAccess) {
+	var secrets, variables []string // the services' clients whose sign-in was refused, and what hands a start each one's secret
+	var key, claims bool            // the worker's sign-in was refused; some token does not say what it must
+	for _, f := range refused {
+		switch {
+		case f.cause == issuerSilent:
+			return
+		case f.cause == claimsWrong:
+			claims = true
+		case f.svc == "worker":
+			key = true
+		default:
+			secrets = append(secrets, serviceClientID(f.svc))
+			variables = append(variables, serviceClientSecretEnv(f.svc))
+		}
+	}
+	worker := serviceClientID("worker")
+	start, sync := x.u.Bold("xynolog start"), x.u.Bold("xynolog identity sync")
+	say := func(when bool, lines ...string) {
+		if when {
+			fmt.Fprintln(os.Stderr, "\n  "+strings.Join(lines, "\n  "))
+		}
+	}
+	switch access {
+	case realmClosed:
+		say(true,
+			"A start puts these accounts right by itself when Keycloak's admin lets it in, and it",
+			"refused this one, as said above. Export "+x.u.Bold("KC_BOOTSTRAP_ADMIN_PASSWORD")+", the password",
+			"this Keycloak was first started with, and run "+start+" again.")
+	case realmOpened:
+		say(len(secrets) > 0,
+			"Keycloak holds "+strings.Join(secrets, ", ")+" with another secret than this",
+			"knowledge base's, or disabled, and a start changes neither. Delete the client in",
+			"Keycloak's admin console, and run "+start+" again, which creates it.")
+		say(key,
+			"Keycloak holds "+worker+" with another key than this machine's: the account is",
+			"another machine's worker's, or this machine's key was made again. To give it to this",
+			"machine, which takes it from the worker that has it now, run "+sync+",",
+			"then "+start+". If the sync changes nothing, somebody disabled the client.")
+		say(claims,
+			"This start has just set what the launcher puts in these tokens, so something else at",
+			"the realm changes them. Look for a client scope that does, in Keycloak's admin console.")
+	case realmElsewhere:
+		say(len(secrets) > 0,
+			"This issuer is one you run, so its clients are yours to create. For each service named",
+			"above, create its client, enable the client-credentials grant, and supply its secret as",
+			x.u.Bold(strings.Join(variables, ", "))+".")
+		say(key,
+			"This issuer is one you run, so its clients are yours to create. Create "+worker,
+			"with the signed-JWT client authenticator, enable the client-credentials grant, and",
+			"register on it the key "+x.u.Bold("xynolog worker key")+" prints.")
+		say(claims,
+			"This issuer is one you run, so what its tokens say is yours to set there.")
+	}
 }
 
 // dumpLogs prints the tail of a just-launched container's own logs when its
@@ -1495,13 +1550,16 @@ func (x *planExec) keepWorkerList(list workerList) bool {
 // --dry-run reaches for nothing: whether the realm honours a credential is a
 // runtime fact. Name the grant each client would be asked for, and what the
 // answer must carry.
-func (x *planExec) preflightIdentity(issuerBase, audience string, accounts realmAccounts, wantLifespan, browserPort int, _ bool) bool {
-	for _, svc := range secretClients {
-		x.c("client-credentials grant at %s as %s — require flat `roles` containing %q and `aud` containing %s",
-			issuerBase, serviceClientID(svc), serviceRole, audience)
+func (x *planExec) preflightIdentity(issuerBase, audience string, accounts realmAccounts, wantLifespan, browserPort int, _ realmAccess) bool {
+	require := func(svc string) string {
+		return fmt.Sprintf("require flat `%s` holding %q and none of %q, `%s` %q, and `aud` containing %s",
+			rolesClaim, accountRoles(svc), rolesOfOthers(svc), kindClaim, agentKind, audience)
 	}
-	x.c("client-credentials grant at %s as %s, by an assertion signed with the shared worker key (%s) — require flat `roles` containing %q and %q, and `aud` containing %s",
-		issuerBase, serviceClientID("worker"), accounts.worker.thumbprint, serviceRole, workerRole, audience)
+	for _, svc := range secretClients {
+		x.c("client-credentials grant at %s as %s — %s", issuerBase, serviceClientID(svc), require(svc))
+	}
+	x.c("client-credentials grant at %s as %s, by an assertion signed with the shared worker key (%s) — %s; warn without a `%s`",
+		issuerBase, serviceClientID("worker"), accounts.worker.thumbprint, require("worker"), nameClaim)
 	x.c("device authorization at %s as %s — require the grant to be enabled for it", issuerBase, xynolog.ScriptClientID)
 	x.c("authorization request at %s as %s — require a redirect to %s", issuerBase, xynolog.BrowserClientID, browserRedirect(browserPort))
 	x.c("the same request carrying NO code challenge — require it to be refused, so PKCE is enforced rather than merely offered")
@@ -1510,6 +1568,14 @@ func (x *planExec) preflightIdentity(issuerBase, audience string, accounts realm
 		x.c("compare `exp - iat` on those tokens against the configured %ds — warn if the realm was created with another", wantLifespan)
 	}
 	return true
+}
+
+// updateAccounts states what it asks and what it changes, from the statement
+// the live run reconciles to.
+func (x *planExec) updateAccounts(base, realm, _, _ string, _ realmAccounts) (realmAccess, bool) {
+	x.c("bring the accounts of realm %q up to date at %s/admin/realms as %s: create each client it lacks, and have every service's token say `%s` %q, and every worker's `%s` %q and its `%s`; warn and go on where %s is refused",
+		realm, base, keycloakAdminUser, rolesClaim, accountRoles("gateway"), rolesClaim, accountRoles("worker"), nameClaim, keycloakAdminUser)
+	return realmOpened, true
 }
 
 func (x *planExec) openAdminToThisMachine(string) {

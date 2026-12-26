@@ -132,10 +132,6 @@ func TestTheRealmRegistersTheWorkerByItsKey(t *testing.T) {
 			t.Errorf("attribute %s = %v, want %s", name, attributes[name], want)
 		}
 	}
-	rendered, _ := json.Marshal(worker)
-	if !strings.Contains(string(rendered), strings.ReplaceAll(serviceRolesClaim("worker"), `"`, `\"`)) {
-		t.Errorf("the worker's client does not stamp the worker's roles: %s", rendered)
-	}
 }
 
 // What `xynolog worker key` prints for an issuer to register: one key, named

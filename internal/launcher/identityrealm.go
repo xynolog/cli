@@ -4,11 +4,11 @@ package launcher
 // admin API when a start finds the Keycloak the launcher runs without it, and
 // deleted through it by `xynolog clean`.
 //
-// The start asks the realm's public root first. A realm Keycloak holds is left
-// as it is: a start needs no admin login once its realm exists, and a realm
-// somebody has customised is never rewritten. `xynolog identity sync`
-// reconciles one that exists; only an absent realm is created here, from
-// keycloakRealmJSON.
+// The start asks the realm's public root first, and only an absent realm is
+// created here, from keycloakRealmJSON. One Keycloak holds is never rewritten,
+// since somebody may have customised it: the start brings Xynolog's own
+// accounts in it up to date, and `xynolog identity sync` those and what people
+// sign in through (identitysync.go).
 
 import (
 	"bytes"

@@ -9,10 +9,12 @@ package launcher
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/xynolog/cli/internal/launcher/harness"
 	"github.com/xynolog/cli/internal/launcher/stack"
 	xynolog "github.com/xynolog/sdk/go"
 	"github.com/xynolog/sdk/go/api"
@@ -170,42 +172,78 @@ func TestKeycloakRealmJSON(t *testing.T) {
 	}
 }
 
-// Every agent account's client stamps the kind claim, and no person's does:
-// the public clients people sign in through carry no such mapper, so a
-// person's token never says it is an agent's.
-func TestTheRealmMarksEveryAgentsAccountAndNoPersons(t *testing.T) {
+// The roles, the claim a token carries them in, and the claim that marks an
+// agent's account with what it holds are Protocol's, which its table states.
+// The launcher states them once, and a role Protocol gains or loses fails here.
+func TestTheRolesAreTheOnesProtocolStates(t *testing.T) {
+	text, err := os.ReadFile(harness.ProtocolSpec(t, "principals", "roles.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table api.PrincipalsRoles
+	if err := json.Unmarshal(text, &table); err != nil {
+		t.Fatal(err)
+	}
+	var roles []string
+	for _, r := range table.Roles {
+		roles = append(roles, r.Role)
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(xynologRoles)), slices.Sorted(slices.Values(roles))) {
+		t.Errorf("the launcher knows the roles %q, and Protocol states %q", xynologRoles, roles)
+	}
+	if rolesClaim != table.RolesClaim || kindClaim != table.KindClaim || agentKind != table.AgentKind {
+		t.Errorf("the launcher stamps %q, and %q in %q; Protocol states %q, and %q in %q",
+			rolesClaim, agentKind, kindClaim, table.RolesClaim, table.AgentKind, table.KindClaim)
+	}
+}
+
+// An account carries its own role and no other: a service's the services', a
+// worker's the worker's. A worker's account says what the worker is called
+// too, since nothing else says it to a knowledge base; a service is called
+// what its account is.
+func TestEachAccountCarriesItsOwnRoleAlone(t *testing.T) {
 	var doc struct {
 		Clients []map[string]any `json:"clients"`
 	}
 	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", 3000, keycloakAccessTokenLifespan, realmAccounts{worker: testWorkerKey()}), &doc); err != nil {
 		t.Fatal(err)
 	}
-	stamps := func(client map[string]any) bool {
-		mappers, _ := client["protocolMappers"].([]any)
-		for _, m := range mappers {
-			cfg, _ := m.(map[string]any)["config"].(map[string]any)
-			if cfg["claim.name"] == kindClaim {
-				return cfg["claim.value"] == agentKind && cfg["jsonType.label"] == "String"
-			}
-		}
-		return false
+	service := map[string]any{"roles": `["xynolog-service"]`, "kind": "agent"}
+	want := map[string]map[string]any{
+		// A person's token never says it is an agent's.
+		xynolog.BrowserClientID: {},
+		xynolog.ScriptClientID:  {},
+		"xynolog-worker-local":  {"roles": `["xynolog-worker"]`, "kind": "agent", "name": "xynolog-worker-local"},
 	}
-	accounts := 0
+	for _, svc := range secretClients {
+		want[serviceClientID(svc)] = service
+	}
 	for _, c := range doc.Clients {
-		switch c["clientId"] {
-		case xynolog.BrowserClientID, xynolog.ScriptClientID:
-			if stamps(c) {
-				t.Errorf("%v, a client people sign in through, stamps the agent kind", c["clientId"])
+		id := c["clientId"].(string)
+		stamped := map[string]any{}
+		for _, m := range mappersOf(c) {
+			config, _ := m.(map[string]any)["config"].(map[string]any)
+			claim, ok := config["claim.name"].(string)
+			if !ok {
+				continue
 			}
-		default:
-			accounts++
-			if !stamps(c) {
-				t.Errorf("%v, an agent's account, does not stamp %s %q", c["clientId"], kindClaim, agentKind)
+			stamped[claim] = config["claim.value"]
+			if json := config["jsonType.label"] == "JSON"; json != (claim == "roles") {
+				t.Errorf("%s stamps %s as %v", id, claim, config["jsonType.label"])
 			}
 		}
+		expected, ok := want[id]
+		if !ok {
+			t.Errorf("the realm holds %s, which is nobody's", id)
+			continue
+		}
+		if !maps.Equal(stamped, expected) {
+			t.Errorf("%s's token says %v, want %v", id, stamped, expected)
+		}
+		delete(want, id)
 	}
-	if accounts != len(accountServices()) {
-		t.Errorf("%d agent accounts in the realm, want one per account (%d)", accounts, len(accountServices()))
+	for id := range want {
+		t.Errorf("the realm holds no %s", id)
 	}
 }
 

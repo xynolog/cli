@@ -1,205 +1,108 @@
 package launcher
 
 import (
-	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
 )
 
-// The refusal must name the repair that applies to THIS issuer.
-//
-// `xynolog identity sync` reaches a realm the launcher runs and nothing else:
-// it needs the admin password this root persisted, and it reconciles the
-// accounts this root's realm would import. Offering it for an issuer somebody else runs sends an
-// operator to a command that cannot help them; withholding it for a realm the
-// launcher runs leaves them to infer the one command that fixes it. The two
-// branches are one bool apart, which is exactly how they come to be collapsed
-// later — hence this test.
-func TestPreflightIdentityNamesTheRepairForThisIssuer(t *testing.T) {
-	// A realm that has the other clients but not the dispatcher: the shape a
-	// realm imported before a service was added actually has.
-	srv := stubIssuer(t, func(clientID string) (int, string) {
-		if clientID == serviceClientID("dispatcher") {
-			return http.StatusUnauthorized, `{"error":"invalid_client"}`
+// A refusal names the repair for what is wrong with the account, at this
+// issuer. A start that Keycloak's admin let in has just put right all it can,
+// so what is left takes somebody: a secret it cannot know, a key that is
+// another machine's, a token something else at the realm changes. One that the
+// admin refused needs the password. And at an issuer somebody else runs,
+// `xynolog identity sync` reaches nothing, so naming it would send its operator
+// to a command that cannot help them.
+func TestARefusalNamesTheRepairForItsCauseAtThisIssuer(t *testing.T) {
+	const sync, password, secret, console = "xynolog identity sync", "KC_BOOTSTRAP_ADMIN_PASSWORD", "XYNOLOG_OIDC_CLIENT_SECRET_DISPATCHER", "admin console"
+	refusing := func(refused string) func(string) (int, string) {
+		return func(clientID string) (int, string) {
+			if clientID == refused {
+				return http.StatusUnauthorized, `{"error":"invalid_client"}`
+			}
+			return http.StatusOK, grantBody(healthyClaims(clientID))
 		}
-		return http.StatusOK, grantBody(map[string]any{
-			"roles":   stampedRoles(clientID),
-			kindClaim: agentKind,
-			"aud":     testAudience,
-		})
-	})
-
-	for _, tc := range []struct {
-		name    string
-		managed bool
-		want    []string
-		absent  []string
-	}{
-		{
-			name:    "a realm this launcher runs",
-			managed: true,
-			want:    []string{"xynolog-dispatcher", "xynolog identity sync", "xynolog start"},
-			// The foreign-issuer instructions are noise here: there is no
-			// client for the operator to create by hand.
-			absent: []string{"XYNOLOG_OIDC_CLIENT_SECRET_"},
-		},
-		{
-			name:    "an issuer somebody else runs",
-			managed: false,
-			want:    []string{"xynolog-dispatcher", "XYNOLOG_OIDC_CLIENT_SECRET_"},
-			// Naming sync here would send them to a command that cannot
-			// reach their realm and would fail on the missing admin password.
-			absent: []string{"xynolog identity sync"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := captureStderr(t, func() {
-				x := &liveExec{u: NewUI(true)}
-				if x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed) {
-					t.Fatal("a realm missing a service client passed the preflight")
-				}
-			})
-			for _, s := range tc.want {
-				if !strings.Contains(got, s) {
-					t.Errorf("refusal does not name %q:\n%s", s, got)
-				}
-			}
-			for _, s := range tc.absent {
-				if strings.Contains(got, s) {
-					t.Errorf("refusal names %q, which does not apply to this issuer:\n%s", s, got)
-				}
-			}
-		})
 	}
-}
-
-// A job:claim is authorized by the worker role: a worker whose token lacks it
-// authenticates perfectly and can never claim a job. The refusal must say which
-// client and what it cannot do, and — for a realm this launcher runs — that
-// `xynolog identity sync` reconciles the client's roles mapper, then `xynolog
-// start`. For an issuer somebody else runs the role is theirs to grant, and
-// sync must not be named. (The worker's client id carries the role string, so
-// the text is asserted on "claim", not on the role.)
-func TestPreflightIdentityNamesTheRepairForARoleLessWorker(t *testing.T) {
-	srv := stubIssuer(t, func(clientID string) (int, string) {
-		roles := stampedRoles(clientID)
+	roleTooMany := func(clientID string) (int, string) {
+		claims := healthyClaims(clientID)
 		if clientID == serviceClientID("worker") {
-			roles = []string{serviceRole} // the mapper value from before the worker role
+			claims["roles"] = []string{serviceRole, workerRole}
 		}
-		return http.StatusOK, grantBody(map[string]any{"roles": roles, "aud": testAudience, kindClaim: agentKind})
-	})
-
-	for _, tc := range []struct {
-		name    string
-		managed bool
-		want    []string
-		absent  []string
+		return http.StatusOK, grantBody(claims)
+	}
+	for _, c := range []struct {
+		why    string
+		grant  func(string) (int, string) // nil: an issuer that does not answer
+		access realmAccess
+		want   []string
+		absent []string
 	}{
-		{
-			name:    "a realm this launcher runs",
-			managed: true,
-			want:    []string{serviceClientID("worker"), "claim", "xynolog identity sync", "xynolog start"},
-		},
-		{
-			name:    "an issuer somebody else runs",
-			managed: false,
-			want:    []string{serviceClientID("worker"), "claim"},
-			absent:  []string{"xynolog identity sync"},
-		},
+		{"a service's secret, at a realm just brought up to date", refusing(serviceClientID("dispatcher")), realmOpened,
+			[]string{"xynolog-dispatcher", "another secret", console, "xynolog start"}, []string{sync, password, secret}},
+		{"a service's secret, at a realm whose admin refused the start", refusing(serviceClientID("dispatcher")), realmClosed,
+			[]string{"xynolog-dispatcher", password, "xynolog start"}, []string{sync, secret, console}},
+		{"a service's secret, at somebody else's issuer", refusing(serviceClientID("dispatcher")), realmElsewhere,
+			[]string{"xynolog-dispatcher", secret}, []string{sync, password, console}},
+
+		{"the worker's key, at a realm just brought up to date", refusing(serviceClientID("worker")), realmOpened,
+			[]string{"xynolog-worker-local", "another key", "another machine", sync, "xynolog start"}, []string{password, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
+		{"the worker's key, at a realm whose admin refused the start", refusing(serviceClientID("worker")), realmClosed,
+			[]string{"xynolog-worker-local", password, "xynolog start"}, []string{sync, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
+		{"the worker's key, at somebody else's issuer", refusing(serviceClientID("worker")), realmElsewhere,
+			[]string{"xynolog-worker-local", "signed-JWT", "xynolog worker key"}, []string{sync, password, console, "XYNOLOG_OIDC_CLIENT_SECRET_"}},
+
+		{"a role too many, at a realm just brought up to date", roleTooMany, realmOpened,
+			[]string{"xynolog-worker-local", serviceRole, "client scope", console}, []string{sync, password}},
+		{"a role too many, at a realm whose admin refused the start", roleTooMany, realmClosed,
+			[]string{"xynolog-worker-local", serviceRole, password, "xynolog start"}, []string{sync, console}},
+		{"a role too many, at somebody else's issuer", roleTooMany, realmElsewhere,
+			[]string{"xynolog-worker-local", serviceRole, "yours to set"}, []string{sync, password, console, "signed-JWT", "XYNOLOG_OIDC_CLIENT_SECRET_"}},
+
+		{"an issuer that does not answer, whose realm was just brought up to date", nil, realmOpened,
+			[]string{"reachable"}, []string{sync, password, console}},
+		{"an issuer that does not answer, somebody else's", nil, realmElsewhere,
+			[]string{"reachable"}, []string{sync, password, console, "yours to"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := captureStderr(t, func() {
+		t.Run(c.why, func(t *testing.T) {
+			issuer := "http://127.0.0.1:1"
+			if c.grant != nil {
+				issuer = stubIssuer(t, c.grant).URL
+			}
+			var passed bool
+			_, got := harness.CaptureOutput(t, func() {
 				x := &liveExec{u: NewUI(true)}
-				if x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed) {
-					t.Fatal("a realm whose worker cannot claim passed the preflight")
-				}
+				passed = x.preflightIdentity(issuer, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, c.access)
 			})
-			for _, s := range tc.want {
+			if passed {
+				t.Fatal("the check passed")
+			}
+			for _, s := range c.want {
 				if !strings.Contains(got, s) {
-					t.Errorf("refusal does not name %q:\n%s", s, got)
+					t.Errorf("the refusal does not say %q:\n%s", s, got)
 				}
 			}
-			for _, s := range tc.absent {
+			for _, s := range c.absent {
 				if strings.Contains(got, s) {
-					t.Errorf("refusal names %q, which does not apply to this issuer:\n%s", s, got)
+					t.Errorf("the refusal says %q, which does not apply:\n%s", s, got)
 				}
 			}
 		})
 	}
 }
 
-// A worker's key the realm refuses is a client sync repairs in a realm this
-// launcher runs — it knows the key, as it never knows a secret — so the
-// paragraph sending the operator to delete a client with a different secret
-// does not apply. At an issuer somebody else runs, the operator registers the
-// key `xynolog worker key` prints; no secret is theirs to supply.
-func TestPreflightIdentityNamesTheRepairForARefusedWorkerKey(t *testing.T) {
+// A worker nobody named is warned about, and the start goes on: it goes on to
+// the clients people sign in through, which this issuer does not serve.
+func TestAStartGoesOnWithAWorkerNobodyNamed(t *testing.T) {
 	srv := stubIssuer(t, func(clientID string) (int, string) {
-		if clientID == serviceClientID("worker") {
-			return http.StatusUnauthorized, `{"error":"invalid_client"}`
-		}
-		return http.StatusOK, grantBody(map[string]any{"roles": stampedRoles(clientID), "aud": testAudience, kindClaim: agentKind})
+		return http.StatusOK, grantBody(healthyClaims(clientID, "name"))
 	})
-
-	for _, tc := range []struct {
-		name    string
-		managed bool
-		want    []string
-		absent  []string
-	}{
-		{
-			name:    "a realm this launcher runs",
-			managed: true,
-			want:    []string{serviceClientID("worker"), "xynolog identity sync", "the worker's key", "xynolog start"},
-			absent:  []string{"DIFFERENT secret", "XYNOLOG_OIDC_CLIENT_SECRET_"},
-		},
-		{
-			name:    "an issuer somebody else runs",
-			managed: false,
-			want:    []string{serviceClientID("worker"), "signed-JWT", "xynolog worker key"},
-			absent:  []string{"xynolog identity sync", "XYNOLOG_OIDC_CLIENT_SECRET_"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := captureStderr(t, func() {
-				x := &liveExec{u: NewUI(true)}
-				if x.preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, tc.managed) {
-					t.Fatal("a realm refusing the worker's key passed the preflight")
-				}
-			})
-			for _, s := range tc.want {
-				if !strings.Contains(got, s) {
-					t.Errorf("refusal does not name %q:\n%s", s, got)
-				}
-			}
-			for _, s := range tc.absent {
-				if strings.Contains(got, s) {
-					t.Errorf("refusal names %q, which does not apply to this cause:\n%s", s, got)
-				}
-			}
-		})
+	stdout, stderr := harness.CaptureOutput(t, func() {
+		(&liveExec{u: NewUI(false)}).preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, realmElsewhere)
+	})
+	harness.MustContainAll(t, "stdout", stdout, "xynolog-worker-local: the token carries no `name`", "Service accounts: 7 verified at the realm")
+	if strings.Contains(stderr, "cannot use the accounts") {
+		t.Errorf("a worker nobody named was refused:\n%s", stderr)
 	}
-}
-
-// captureStderr: the refusal is written to stderr rather than returned, so the
-// only way to assert on it is to read it.
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = old }()
-
-	fn()
-	_ = w.Close()
-	b, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	return string(b)
 }

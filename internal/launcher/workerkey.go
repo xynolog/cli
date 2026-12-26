@@ -133,7 +133,7 @@ func workerClient(label string, k registeredKey, audience string) map[string]any
 	return accountClient(workerClientID(label), "Xynolog worker "+label, map[string]any{
 		"clientAuthenticatorType": clientJWT,
 		"attributes":              workerKeyAttributes(k),
-	}, audience, serviceRolesClaim("worker"))
+	}, audience, workerClaims(label))
 }
 
 // clientJWT: Keycloak's authenticator for a client that proves itself with an

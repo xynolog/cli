@@ -736,7 +736,7 @@ func flowDepRole(x executor, role string, fc flowCtx, addr string) int {
 			if !ok {
 				return 1
 			}
-			if !x.preflightIdentity(placementOf(fc, x.exposure(addr)).issuer(), fc.kb.ident.resource(), accounts, 0, fc.browser.spec.Port, false) {
+			if !x.preflightIdentity(placementOf(fc, x.exposure(addr)).issuer(), fc.kb.ident.resource(), accounts, 0, fc.browser.spec.Port, realmElsewhere) {
 				return 1
 			}
 		}

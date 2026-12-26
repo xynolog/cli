@@ -7,6 +7,11 @@ package launcher
 // (workerPlan); the worker that does them runs as this document says.
 
 import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
 	"github.com/xynolog/cli"
 	"github.com/xynolog/cli/internal/launcher/stack"
 	"github.com/xynolog/sdk/go/api"
@@ -64,4 +69,44 @@ func (p *launchPlan) runWorkerAs(doc workerPoolDocument) {
 	p.Worker = doc
 	p.Images["worker"] = string(doc.spec.Worker.Image)
 	p.Memory["worker"] = string(doc.spec.Worker.Resources.Limits.Memory)
+}
+
+// tellWhenBehind warns of a document whose worker is older than the images
+// this launcher goes with. The launcher makes the worker's account and writes
+// its configuration for the worker of its own release, so an older one may
+// start and do no job.
+func (d workerPoolDocument) tellWhenBehind(u *UI) {
+	if release, behind := d.behind(cli.ImagesTag()); behind {
+		u.Warn("The worker's document names the images release %s, and this launcher goes with %s. An older worker may do no job: write %s in %s.",
+			release, cli.ImagesTag(), cli.ImagesTag(), u.Bold(d.path))
+	}
+}
+
+// behind: the release d's worker is at, when that is one of Xynolog's older
+// than launcher, the release a launcher goes with.
+func (d workerPoolDocument) behind(launcher string) (release string, behind bool) {
+	tag, xynologs := strings.CutPrefix(string(d.spec.Worker.Image), xynologImage("worker", ""))
+	tag, _, _ = strings.Cut(tag, "@")
+	have, want := releaseNumbers(tag), releaseNumbers(launcher)
+	if !xynologs || have == nil || want == nil || slices.Compare(have, want) >= 0 {
+		return "", false
+	}
+	return tag, true
+}
+
+var releaseTag = regexp.MustCompile(`^([0-9]{2})\.([0-9]{1,2})\.([0-9]{1,6})$`)
+
+// releaseNumbers: a release's year, month and number (YY.M.N), to compare; nil
+// for a tag that names no release.
+func releaseNumbers(tag string) []int {
+	parts := releaseTag.FindStringSubmatch(tag)
+	if parts == nil {
+		return nil
+	}
+	numbers := make([]int, 0, 3)
+	for _, digits := range parts[1:] {
+		n, _ := strconv.Atoi(digits) // digits alone, and few enough to fit
+		numbers = append(numbers, n)
+	}
+	return numbers
 }

@@ -140,23 +140,25 @@ func assertedClient(assertion, tokenEndpoint string, k workerKey) string {
 	return claims.Iss
 }
 
-// serviceOfClient: the service whose account a client id names.
-func serviceOfClient(clientID string) string {
-	for _, svc := range accountServices() {
-		if serviceClientID(svc) == clientID {
-			return svc
+// healthyClaims: what the realm document has this client's token say, DERIVED
+// from the claims it stamps, so a healthy stub can never drift from what the
+// realm renders; less those named without.
+func healthyClaims(clientID string, without ...string) map[string]any {
+	stamped := accountClaims(strings.TrimPrefix(clientID, "xynolog-"))
+	if label, worker := strings.CutPrefix(clientID, workerClientPrefix); worker {
+		stamped = workerClaims(label)
+	}
+	claims := map[string]any{"aud": []string{testAudience, "account"}, "azp": clientID}
+	for _, c := range stamped {
+		claims[c.claim] = c.value
+		if c.jsonType == "JSON" {
+			claims[c.claim] = json.RawMessage(c.value)
 		}
 	}
-	return ""
-}
-
-// stampedRoles: the flat `roles` the realm document stamps on this client's
-// token — DERIVED from serviceRoles, so a healthy stub can never drift from
-// what the import renders. The worker carries the worker role too, the one a
-// job:claim is authorized by; restating `[serviceRole]` here would be a second
-// copy of that fact, and the one that silently goes stale.
-func stampedRoles(clientID string) []string {
-	return serviceRoles(serviceOfClient(clientID))
+	for _, claim := range without {
+		delete(claims, claim)
+	}
+	return claims
 }
 
 // (a) A refused grant names the client. The realm has no such account, or its
@@ -168,11 +170,7 @@ func TestPreflightRefusesWhenGrantIsRefused(t *testing.T) {
 		if clientID == serviceClientID("weaver") {
 			return 401, `{"error":"invalid_client"}`
 		}
-		return 200, grantBody(map[string]any{
-			"roles":   stampedRoles(clientID),
-			kindClaim: agentKind,
-			"aud":     []string{testAudience, "account"},
-		})
+		return 200, grantBody(healthyClaims(clientID))
 	})
 
 	findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
@@ -190,20 +188,22 @@ func TestPreflightRefusesWhenGrantIsRefused(t *testing.T) {
 // the agent exchange: realm_access.roles carries Keycloak's own defaults and
 // never the service role, so reading it would find nothing.
 func TestPreflightRefusesNestedRolesClaim(t *testing.T) {
-	srv := stubIssuer(t, func(string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"realm_access": map[string]any{"roles": []string{serviceRole}},
-			"aud":          []string{testAudience},
-		})
+	srv := stubIssuer(t, func(clientID string) (int, string) {
+		claims := healthyClaims(clientID)
+		claims["realm_access"] = map[string]any{"roles": claims["roles"]}
+		delete(claims, "roles")
+		return 200, grantBody(claims)
 	})
 
 	findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
 
 	if len(findings) != len(accountServices()) {
-		t.Fatalf("want a finding per client, got %d", len(findings))
+		t.Fatalf("want a finding per client, got %d: %v", len(findings), findings)
 	}
-	if !strings.Contains(findings[0].String(), "roles") {
-		t.Errorf("finding does not name the claim: %q", findings[0])
+	for _, f := range findings {
+		if !strings.Contains(f.reason, "realm_access.roles") || !strings.Contains(f.reason, "`roles`") {
+			t.Errorf("the finding does not name both shapes: %q", f)
+		}
 	}
 }
 
@@ -211,11 +211,9 @@ func TestPreflightRefusesNestedRolesClaim(t *testing.T) {
 // someone else's is a realm built for a different knowledge base.
 func TestPreflightRefusesWrongAudience(t *testing.T) {
 	srv := stubIssuer(t, func(clientID string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"roles":   stampedRoles(clientID),
-			kindClaim: agentKind,
-			"aud":     []string{"https://example.invalid/other-kb", "account"},
-		})
+		claims := healthyClaims(clientID)
+		claims["aud"] = []string{"https://example.invalid/other-kb", "account"}
+		return 200, grantBody(claims)
 	})
 
 	findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
@@ -233,12 +231,7 @@ func TestPreflightRefusesWrongAudience(t *testing.T) {
 // not equality — an equality check fails on a healthy realm.
 func TestPreflightPassesOnTheLiveShape(t *testing.T) {
 	srv := stubIssuer(t, func(clientID string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"roles":   stampedRoles(clientID),
-			kindClaim: agentKind,
-			"aud":     []string{testAudience, "account"},
-			"azp":     clientID,
-		})
+		return 200, grantBody(healthyClaims(clientID))
 	})
 
 	if findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts()); len(findings) != 0 {
@@ -246,48 +239,67 @@ func TestPreflightPassesOnTheLiveShape(t *testing.T) {
 	}
 }
 
-// (e) The dispatcher admits a job:claim only from a token carrying the worker
-// role, which the worker's token carries only if the realm stamps it. A realm
-// imported before the worker role existed has a roles mapper on the worker's
-// client that renders just the service role: every client authenticates, every
-// other check passes, and the worker can never claim a job. That is a broken
-// deployment, not a realm that is merely behind, so it refuses: the dispatcher
-// would re-announce one job every 30s, forever, with nothing in any log saying
-// why.
-func TestPreflightRefusesAWorkerThatCannotClaim(t *testing.T) {
-	// A realm imported before the worker role existed: every token carries
-	// exactly the service role.
-	srv := stubIssuer(t, func(string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"roles":   []string{serviceRole},
-			kindClaim: agentKind,
-			"aud":     []string{testAudience, "account"},
+// (e) An account carries its own role and no other. The dispatcher admits a
+// job:claim by the worker's role, so a worker without it authenticates and
+// never takes a job; and a worker with the services' role, or a service with a
+// worker's, holds what is not its own. Each is refused, and an account with
+// both faults has both said at once, so neither waits for the other's repair.
+func TestPreflightAsksEachAccountForItsOwnRoleAlone(t *testing.T) {
+	for _, c := range []struct {
+		why   string
+		svc   string
+		roles []string
+		want  []string // what each finding's reason says, in order
+	}{
+		{"a worker with the services' role as well", "worker", []string{serviceRole, workerRole}, []string{"holds \"xynolog-service\""}},
+		{"a worker with the services' role instead of its own", "worker", []string{serviceRole}, []string{"lacks \"xynolog-worker\"", "holds \"xynolog-service\""}},
+		// Said in those words: the dispatcher would announce one job again and
+		// again, with nothing in any log saying why.
+		{"a worker with no role", "worker", []string{}, []string{"lacks \"xynolog-worker\", so this worker can never claim a job"}},
+		{"a service with a worker's role as well", "weaver", []string{serviceRole, workerRole}, []string{"holds \"xynolog-worker\""}},
+		{"a service with no role", "weaver", []string{}, []string{"lacks \"xynolog-service\""}},
+		{"a role that is none of Xynolog's", "worker", []string{workerRole, "curator"}, nil},
+	} {
+		t.Run(c.why, func(t *testing.T) {
+			srv := stubIssuer(t, func(clientID string) (int, string) {
+				claims := healthyClaims(clientID)
+				if clientID == serviceClientID(c.svc) {
+					claims["roles"] = c.roles
+				}
+				return 200, grantBody(claims)
+			})
+			findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
+			if len(findings) != len(c.want) {
+				t.Fatalf("findings %v, want %d", findings, len(c.want))
+			}
+			for i, f := range findings {
+				// The role is asserted on the reason, not on String(): the
+				// worker's client id carries its role's name.
+				if f.svc != c.svc || !strings.Contains(f.reason, c.want[i]) {
+					t.Errorf("finding %d is %q, want %s's saying %s", i, f, c.svc, c.want[i])
+				}
+			}
 		})
-	})
+	}
+}
 
-	findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
-
-	// One finding — the worker's. The other clients carry exactly what the
-	// realm document gives them; asking the worker role of them would refuse
-	// every healthy realm.
-	if len(findings) != 1 {
-		t.Fatalf("want exactly one finding (the worker's), got %d: %v", len(findings), findings)
-	}
-	f := findings[0]
-	if f.svc != "worker" {
-		t.Fatalf("finding names %q, want the worker", f.svc)
-	}
-	// The ROLE is asserted on the reason, not on String(): the worker's client
-	// id, xynolog-worker-local, carries the role's name, so String() would
-	// match the role string by coincidence and prove nothing.
-	if !strings.Contains(f.reason, workerRole) {
-		t.Errorf("reason does not name the missing role %q: %q", workerRole, f.reason)
-	}
-	if !strings.Contains(f.reason, "claim") {
-		t.Errorf("reason does not say what the worker cannot do (claim jobs): %q", f.reason)
-	}
-	if !strings.Contains(f.fix, "mapper") {
-		t.Errorf("fix does not point at the client's roles mapper: %q", f.fix)
+// What a worker is called is its issuer's to say, and a token without a name
+// says nothing: its work is recorded and nobody is told whose it is. Protocol
+// allows it, so it is a finding of its own kind, which refuses nothing. A
+// service is asked for no name.
+func TestPreflightFindsAWorkerNobodyNamed(t *testing.T) {
+	for _, nameless := range []any{nil, "", "  "} {
+		srv := stubIssuer(t, func(clientID string) (int, string) {
+			claims := healthyClaims(clientID, "name")
+			if nameless != nil {
+				claims["name"] = nameless
+			}
+			return 200, grantBody(claims)
+		})
+		findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
+		if len(findings) != 1 || findings[0].svc != "worker" || findings[0].cause != accountUnnamed || !strings.Contains(findings[0].reason, "`name`") {
+			t.Errorf("a name of %q: findings %v, want the worker's alone, unnamed", nameless, findings)
+		}
 	}
 }
 
@@ -298,11 +310,7 @@ func TestPreflightRefusesAWorkerThatCannotClaim(t *testing.T) {
 // that cause.
 func TestPreflightSignsInAsTheWorkerWithTheMachinesKey(t *testing.T) {
 	srv := stubIssuer(t, func(clientID string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"roles":   stampedRoles(clientID),
-			kindClaim: agentKind,
-			"aud":     []string{testAudience, "account"},
-		})
+		return 200, grantBody(healthyClaims(clientID))
 	})
 	if findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts()); len(findings) != 0 {
 		t.Fatalf("a realm holding the worker key refused it: %v", findings)
@@ -330,10 +338,7 @@ func TestPreflightSignsInAsTheWorkerWithTheMachinesKey(t *testing.T) {
 // A finding per client, naming the claim, with the realm's mapper as the fix.
 func TestPreflightRefusesATokenThatDoesNotSayItsAnAgents(t *testing.T) {
 	srv := stubIssuer(t, func(clientID string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"roles": stampedRoles(clientID),
-			"aud":   []string{testAudience, "account"},
-		})
+		return 200, grantBody(healthyClaims(clientID, kindClaim))
 	})
 
 	findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts())
@@ -352,11 +357,9 @@ func TestPreflightRefusesATokenThatDoesNotSayItsAnAgents(t *testing.T) {
 // federating their own issuer must not be refused for that.
 func TestPreflightAcceptsScalarAudience(t *testing.T) {
 	srv := stubIssuer(t, func(clientID string) (int, string) {
-		return 200, grantBody(map[string]any{
-			"roles":   stampedRoles(clientID),
-			kindClaim: agentKind,
-			"aud":     testAudience,
-		})
+		claims := healthyClaims(clientID)
+		claims["aud"] = testAudience
+		return 200, grantBody(claims)
 	})
 
 	if findings, _ := verifyServiceAccounts(srv.URL, testAudience, testAccounts()); len(findings) != 0 {
@@ -737,13 +740,9 @@ func TestFlagProbesSendNoCredential(t *testing.T) {
 
 func lifespanToken(t *testing.T, clientID string, seconds int) string {
 	t.Helper()
-	return grantBody(map[string]any{
-		"roles":   stampedRoles(clientID),
-		kindClaim: agentKind,
-		"aud":     []string{testAudience, "account"},
-		"iat":     1700000000,
-		"exp":     1700000000 + seconds,
-	})
+	claims := healthyClaims(clientID)
+	claims["iat"], claims["exp"] = 1700000000, 1700000000+seconds
+	return grantBody(claims)
 }
 
 func TestPreflightReadsTheRealmsActualLifespan(t *testing.T) {

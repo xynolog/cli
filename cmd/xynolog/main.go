@@ -37,7 +37,7 @@ Identity & auth:
   useradd   Create or update a user in the running stack
   login     Sign in through the knowledge base's issuer (device grant; tokens stored, never a password)
   logout    End the stored session (server best-effort, local token forgotten)
-  identity  Reconcile a running realm's service-account clients (identity sync);
+  identity  Bring a running realm up to date with the launcher (identity sync);
             admit or remove another's worker by its key (identity grant, revoke)
   worker    The public key the shared worker signs in with (worker key);
             the knowledge bases it serves (worker kb add, remove, list)

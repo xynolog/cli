@@ -6,7 +6,7 @@ package launcher
 //
 // Admitting a participant is one act, whoever it is: `xynolog useradd` admits
 // a person by an account; a grant gives a principal named by its key the
-// worker's roles. The client is named at admission, by the operator's label,
+// worker's role. The client is named at admission, by the operator's label,
 // and the key is registered on it. A new key for the same label replaces the
 // old on the same client, so the principal — the client's own account, whose
 // subject the gateway names it by — stays the same.
@@ -126,9 +126,9 @@ func readGrantedKey(b []byte) (registeredKey, error) {
 	return k, nil
 }
 
-// grantWorker gives the worker whose key is k the worker's roles at realm,
+// grantWorker gives the worker whose key is k the worker's role at realm,
 // under label: the client workerClient renders, created when absent, else
-// brought to k and to the roles the realm document states. A second grant of
+// brought to k and to the claims the realm document states. A second grant of
 // the same key changes nothing.
 func grantWorker(adminBase, realm, adminUser, adminPass, audience, label string, k registeredKey) (syncReport, error) {
 	base := strings.TrimSuffix(adminBase, "/")
@@ -141,8 +141,21 @@ func grantWorker(adminBase, realm, adminUser, adminPass, audience, label string,
 		return syncReport{}, err
 	}
 	var rep syncReport
-	err = reconcileAccount(base, realm, token, have, "worker", workerClient(label, k, audience), &k, &rep)
+	err = reconcileAccount(base, realm, token, have, workerClient(label, k, audience), workerClaims(label), &k, &rep)
 	return rep, err
+}
+
+// grantedLabels: the label of every worker a grant let into the realm that
+// holds have, sorted. Not the shared worker's.
+func grantedLabels(have map[string]existingClient) []string {
+	var labels []string
+	for id := range have {
+		if label, worker := strings.CutPrefix(id, workerClientPrefix); worker && label != localWorkerLabel {
+			labels = append(labels, label)
+		}
+	}
+	sort.Strings(labels)
+	return labels
 }
 
 // revokeWorker deletes the client granted under label, and no other. Keycloak
@@ -161,13 +174,7 @@ func revokeWorker(adminBase, realm, adminUser, adminPass, label string) (revoked
 	}
 	c, ok := have[workerClientID(label)]
 	if !ok {
-		for id := range have {
-			if l, worker := strings.CutPrefix(id, workerClientPrefix); worker && l != localWorkerLabel {
-				granted = append(granted, l)
-			}
-		}
-		sort.Strings(granted)
-		return false, granted, nil
+		return false, grantedLabels(have), nil
 	}
 	if err := deleteClient(base, realm, token, c.uuid); err != nil {
 		return false, nil, fmt.Errorf("deleting %s: %w", workerClientID(label), err)

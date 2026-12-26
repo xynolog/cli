@@ -227,9 +227,10 @@ func issuerServerEnv(fc flowCtx, e exposure, addr string) []string {
 
 // flowRealm: the knowledge base's realm in the shared Keycloak, on every start
 // whether the server was kept or not — created from the launcher's document
-// unless Keycloak holds it, passed to the network under `network lan` by the
-// issuer proxy with the realm of every other recorded stack it serves, and
-// proved to honour this start's credentials before anything holds one.
+// unless Keycloak holds it, its accounts brought up to date, passed to the
+// network under `network lan` by the issuer proxy with the realm of every other
+// recorded stack it serves, and proved to honour this start's credentials
+// before anything holds one.
 func flowRealm(x executor, fc flowCtx, addr, password string) int {
 	rp := fc.plan.Roles["identity"]
 	e := x.exposure(addr)
@@ -242,6 +243,10 @@ func flowRealm(x executor, fc flowCtx, addr, password string) int {
 	}
 	realm := keycloakRealm(issuerPath(rp.Issuer))
 	if !x.createRealm(keycloakBase(e, rp.Port), realm, password, keycloakRealmJSON(realm, fc.kb.ident.resource(), fc.browser.spec.Port, rp.AccessTokenLifespan, accounts)) {
+		return 1
+	}
+	access, ok := x.updateAccounts(keycloakBase(e, rp.Port), realm, password, fc.kb.ident.resource(), accounts)
+	if !ok {
 		return 1
 	}
 	health := healthEndpoint("identity", rp.Driver, fc.plan, e)
@@ -262,7 +267,7 @@ func flowRealm(x executor, fc flowCtx, addr, password string) int {
 	// to inject, BEFORE the first process that holds one, at the issuer those
 	// processes sign in at — see verifyServiceAccounts on why not where the
 	// launcher reaches it.
-	if !x.preflightIdentity(placementOf(fc, e).issuer(), fc.kb.ident.resource(), accounts, rp.AccessTokenLifespan, fc.browser.spec.Port, true) {
+	if !x.preflightIdentity(placementOf(fc, e).issuer(), fc.kb.ident.resource(), accounts, rp.AccessTokenLifespan, fc.browser.spec.Port, access) {
 		return 1
 	}
 	x.servedByShared("identity", sharedContainer("identity"), health, rp.Driver)
