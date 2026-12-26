@@ -47,7 +47,7 @@ func About(args []string) int {
 	fmt.Println()
 	fmt.Println(u.Dim("This launcher runs the local Xynolog stack — graph (Neo4j), vectors"))
 	fmt.Println(u.Dim("(Qdrant), inference (Ollama), identity-store (PostgreSQL), traces"))
-	fmt.Println(u.Dim("(Jaeger), and the Xynolog gateway, worker, smelter, weaver, and Browser —"))
+	fmt.Println(u.Dim("(Jaeger), and the Xynolog gateway, worker, smelter, and weaver —"))
 	fmt.Println(u.Dim("by driving your container runtime directly. Try: xynolog start --help"))
 	return 0
 }

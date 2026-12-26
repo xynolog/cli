@@ -114,7 +114,7 @@ func TestDerivePlanIdentityRefusals(t *testing.T) {
 }
 
 func TestKeycloakRealmJSONRegistersTheGateway(t *testing.T) {
-	doc := string(keycloakRealmJSON("xynolog", "https://example.github.io/my-kb", 3000, keycloakAccessTokenLifespan, realmAccounts{}))
+	doc := string(keycloakRealmJSON("xynolog", "https://example.github.io/my-kb", keycloakAccessTokenLifespan, realmAccounts{}))
 	// The gateway verifies tokens, and in the agent exchange never presents
 	// one — but it dials the Archivist for content, events and the working
 	// tree's branch, and proves who it is like any caller.
@@ -124,17 +124,17 @@ func TestKeycloakRealmJSONRegistersTheGateway(t *testing.T) {
 }
 
 func TestKeycloakRealmJSON(t *testing.T) {
-	doc := string(keycloakRealmJSON("xynolog", "https://example.github.io/my-kb", 3000, keycloakAccessTokenLifespan,
+	doc := string(keycloakRealmJSON("xynolog", "https://example.github.io/my-kb", keycloakAccessTokenLifespan,
 		realmAccounts{secrets: map[string]string{"archivist": "archivist-secret", "weaver": "weaver-secret"}}))
 	for _, want := range []string{
 		`"realm": "xynolog"`,
 		`"clientId": "` + xynolog.BrowserClientID + `"`,
 		`"publicClient": true`,
 		`"pkce.code.challenge.method": "S256"`,
-		// Loopback carries NO port, which lets the Browser's document name
-		// any port: RFC 8252 §7.3 has the issuer accept any port on a
-		// loopback redirect, and Keycloak honours that only when the
-		// registered URI omits it.
+		// Loopback carries NO port, which lets an application listen on
+		// any: RFC 8252 §7.3 has the issuer accept any port on a loopback
+		// redirect, and Keycloak honours that only when the registered URI
+		// omits it.
 		`"http://localhost/*"`,
 		`"http://127.0.0.1/*"`,
 		`"included.custom.audience": "https://example.github.io/my-kb"`,
@@ -205,7 +205,7 @@ func TestEachAccountCarriesItsOwnRoleAlone(t *testing.T) {
 	var doc struct {
 		Clients []map[string]any `json:"clients"`
 	}
-	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", 3000, keycloakAccessTokenLifespan, realmAccounts{worker: testWorkerKey()}), &doc); err != nil {
+	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", keycloakAccessTokenLifespan, realmAccounts{worker: testWorkerKey()}), &doc); err != nil {
 		t.Fatal(err)
 	}
 	service := map[string]any{"roles": `["xynolog-service"]`, "kind": "agent"}
@@ -258,64 +258,40 @@ func TestDerivePlanIdentityAccessTokenLifespan(t *testing.T) {
 	if got := plan.Roles["identity"].AccessTokenLifespan; got != 60 {
 		t.Errorf("configured lifespan not carried on the plan: got %d, want 60", got)
 	}
-	doc := string(keycloakRealmJSON("xynolog", "aud", 3000, plan.Roles["identity"].AccessTokenLifespan, realmAccounts{}))
+	doc := string(keycloakRealmJSON("xynolog", "aud", plan.Roles["identity"].AccessTokenLifespan, realmAccounts{}))
 	if !strings.Contains(doc, `"accessTokenLifespan": 60`) {
 		t.Error("the realm document did not take the configured lifespan")
 	}
 }
 
-// The browser client's web origins name the Browser's port. Keycloak derives a
-// client's CORS origins from `webOrigins`, and matches them EXACTLY — unlike
-// redirect URIs, where RFC 8252 §7.3 makes a portless loopback entry match any
-// port. `"+"` means "derive them from the redirect URIs", so the portless
-// entries that let the Browser's document name any port would yield
-// `http://localhost` (port 80) and leave the Browser's real origin,
-// `http://localhost:3000`, in no set at all.
-// The token POST is cross-origin, so Keycloak would answer 403 `Invalid origin`
-// with no CORS header and sign-in would die as an opaque `error=Verification`.
-func TestBrowserWebOriginsCarryThePort(t *testing.T) {
-	origins := loopbackWebOrigins(3000)
-	for _, want := range []string{
-		"http://localhost:3000",
-		"http://127.0.0.1:3000",
-	} {
-		if !slices.Contains(origins, want) {
-			t.Errorf("web origins %v missing %s", origins, want)
+// The client an application signs a person in as states its web origins, and
+// states none: the application redeems its own code, so no page at any origin
+// needs the realm's answer. Keycloak derives the origins of a client that
+// leaves them out from its redirect URIs, and "+" asks for the same.
+func TestTheApplicationsClientIsGivenNoWebOrigin(t *testing.T) {
+	var doc struct {
+		Clients []struct {
+			ClientID   string    `json:"clientId"`
+			Name       string    `json:"name"`
+			WebOrigins *[]string `json:"webOrigins"`
+		} `json:"clients"`
+	}
+	if err := json.Unmarshal(keycloakRealmJSON("xynolog", "aud", keycloakAccessTokenLifespan, realmAccounts{}), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range doc.Clients {
+		if c.ClientID != xynolog.BrowserClientID {
+			continue
 		}
-	}
-	// `+` is the defect: it couples origins to the redirect URIs, which are
-	// deliberately portless.
-	if slices.Contains(origins, "+") {
-		t.Error(`web origins still delegate to the redirect URIs with "+"`)
-	}
-}
-
-// The Browser's document moves the Browser, so the origin moves with it.
-func TestBrowserWebOriginsFollowTheBrowserPort(t *testing.T) {
-	origins := loopbackWebOrigins(3001)
-	if !slices.Contains(origins, "http://localhost:3001") {
-		t.Errorf("web origins %v do not follow the Browser port", origins)
-	}
-	if slices.Contains(origins, "http://localhost:3000") {
-		t.Errorf("web origins %v kept the default port after a move", origins)
-	}
-}
-
-// The realm document is what actually reaches Keycloak, so the origin has to
-// survive the render — and the redirect URIs must stay portless beside it.
-func TestKeycloakRealmJSONAllowsTheBrowsersOrigin(t *testing.T) {
-	doc := string(keycloakRealmJSON("xynolog", "https://example.github.io/my-kb", 3000, keycloakAccessTokenLifespan, realmAccounts{}))
-	for _, want := range []string{
-		`"http://localhost:3000"`,
-		`"http://127.0.0.1:3000"`,
-		// The redirect leg keeps RFC 8252's portless loopback.
-		`"http://localhost/*"`,
-	} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("realm document missing %s", want)
+		if c.WebOrigins == nil {
+			t.Error("the client leaves its web origins out, so Keycloak derives them from its redirect URIs")
+		} else if len(*c.WebOrigins) != 0 {
+			t.Errorf("the client's web origins are %v, want none", *c.WebOrigins)
 		}
+		if c.Name != "Xynolog" {
+			t.Errorf("a person is asked to sign in to %q, want Xynolog", c.Name)
+		}
+		return
 	}
-	if strings.Contains(doc, `"webOrigins": [`+"\n"+`      "+"`) || strings.Contains(doc, `"webOrigins": ["+"]`) {
-		t.Error(`realm document still carries webOrigins "+"`)
-	}
+	t.Fatalf("the realm holds no %s", xynolog.BrowserClientID)
 }

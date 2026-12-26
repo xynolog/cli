@@ -769,7 +769,7 @@ func controlServiceHost(req *controlRequest, u *UI) (any, *controlFailure) {
 	if f := req.decode(&p); f != nil {
 		return nil, f
 	}
-	rt, ok := SelectRuntime(u, string(given(p.Runtime)))
+	rt, ok := selectRuntime(u, string(given(p.Runtime)))
 	if !ok {
 		return nil, failed(u, api.ControlErrorCodeRuntimeUnavailable)
 	}

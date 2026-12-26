@@ -173,149 +173,6 @@ func TestMatchRefusalsInProcess(t *testing.T) {
 	}
 }
 
-func TestBrowseBrowserSignalsWithoutReadingInProcess(t *testing.T) {
-	fake, restore := withFake(t)
-	defer restore()
-	// Stated, not defaulted: a fresh fake's emit is uncounted, which prints a
-	// different line. One subscriber is a room with someone in it — the
-	// EMPTY room is a refusal with its own probe, and belongs to
-	// browse_browser_test.go.
-	fake.Counted(1)
-
-	out := harness.CaptureStdout(t, func() {
-		if code := Browse([]string{"res-42", "--browser"}); code != 0 {
-			t.Fatalf("browse --browser: exit %d", code)
-		}
-	})
-	if len(signals(fake)) != 1 || signals(fake)[0].Channel != bus.BrowseResourceOpen.Channel() {
-		t.Fatalf("want one browse:resource-open emit, got %v", signals(fake))
-	}
-	harness.MustContainAll(t, "emit payload", string(signals(fake)[0].Payload), `"resourceId":"res-42"`)
-	// A SIGNAL, not a read. A --browser that also fetched would double the work
-	// and print a table nobody asked for.
-	if len(fake.RequestLog()) != 0 {
-		t.Errorf("--browser also performed a read: %v", ops(fake))
-	}
-	harness.MustContainAll(t, "audience", out, "1 subscriber")
-}
-
-func TestBrowseBrowserRefusalsInProcess(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"no resourceId", []string{"--browser"}, []string{"--browser", "resourceId"}},
-		{"with --json", []string{"res-42", "--browser", "--json"}, []string{"--browser", "--json"}},
-		{"with --annotations", []string{"res-42", "--browser", "--annotations"}, []string{"--browser", "--annotations"}},
-		{"with --entity-types", []string{"res-42", "--browser", "--entity-types"}, []string{"--browser", "--entity-types"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			fake, restore := withFake(t)
-			defer restore()
-			out, errOut := harness.CaptureOutput(t, func() {
-				if code := Browse(c.args); code == 0 {
-					t.Fatal("must refuse")
-				}
-			})
-			harness.MustContainAll(t, "refusal", out+errOut, c.want...)
-			if len(signals(fake)) != 0 || len(fake.RequestLog()) != 0 {
-				t.Errorf("a refused argument still reached the wire: %v %v", signals(fake), ops(fake))
-			}
-		})
-	}
-}
-
-// ── browse --annotation --browser: the fourth tour move ──────────────────
-
-// The click drive: an annotation id is the WHOLE address, so the emit carries
-// it and nothing else, and the verb signals without also reading.
-func TestBrowseAnnotationDrivesAClick(t *testing.T) {
-	fake, restore := withFake(t)
-	defer restore()
-	fake.Counted(1)
-
-	out := harness.CaptureStdout(t, func() {
-		if code := Browse([]string{"--annotation", "ann-9", "--browser"}); code != 0 {
-			t.Fatalf("browse --annotation --browser: exit %d", code)
-		}
-	})
-	if len(signals(fake)) != 1 || signals(fake)[0].Channel != bus.BrowseClick.Channel() {
-		t.Fatalf("want one browse:click emit, got %v", signals(fake))
-	}
-	payload := string(signals(fake)[0].Payload)
-	harness.MustContainAll(t, "emit payload", payload, `"annotationId":"ann-9"`)
-	// The id determines the resource, so neither field rides along. A motivation
-	// here would be a denormalization the schema does not carry.
-	for _, gone := range []string{"resourceId", "motivation"} {
-		if strings.Contains(payload, gone) {
-			t.Errorf("payload carries %q, which the wire dropped: %s", gone, payload)
-		}
-	}
-	if len(fake.RequestLog()) != 0 {
-		t.Errorf("--annotation --browser also performed a read: %v", ops(fake))
-	}
-	harness.MustContainAll(t, "report", out, "ann-9", "1 subscriber")
-}
-
-// An empty room fails the click for the same reason it fails the resource
-// move: the caller asked for a specific outcome and did not get it. The retry
-// line has to name the CLICK form, or it sends a tour author to the wrong one.
-func TestBrowseAnnotationRefusesWhenNoOneIsWatching(t *testing.T) {
-	fake, restore := withFake(t)
-	defer restore()
-	harness.NoRuntimes(t)
-	fake.Counted(0)
-
-	out, errOut := harness.CaptureOutput(t, func() {
-		if code := Browse([]string{"--annotation", "ann-9", "--browser", "--browser-url", harness.DeadOrigin(t)}); code != 1 {
-			t.Errorf("exit %d, want 1", code)
-		}
-	})
-	harness.MustContainAll(t, "refusal", out+errOut,
-		"Nobody saw annotation ann-9", "browse:click",
-		"xynolog browse --annotation ann-9 --browser --launch")
-	if len(signals(fake)) != 1 {
-		t.Errorf("the emit should still have gone out, got %v", signals(fake))
-	}
-}
-
-func TestBrowseAnnotationRefusals(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		// The singular/plural trap is one keystroke, so the message names it
-		// rather than reporting a generic conflict.
-		{"with --annotations", []string{"res-42", "--annotation", "ann-9", "--browser", "--annotations"},
-			[]string{"--annotation", "--annotations", "plural"}},
-		// The click form takes no resourceId, and silently ignoring one
-		// would leave the driver keeping two ids consistent.
-		{"with a resourceId", []string{"res-42", "--annotation", "ann-9", "--browser"},
-			[]string{"--annotation", "drop the resourceId"}},
-		// It names a remote act; there is no local rendering it could mean.
-		{"without --browser", []string{"--annotation", "ann-9"},
-			[]string{"--annotation", "only applies with --browser"}},
-		{"with --json", []string{"--annotation", "ann-9", "--browser", "--json"},
-			[]string{"--browser", "--json"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			fake, restore := withFake(t)
-			defer restore()
-			out, errOut := harness.CaptureOutput(t, func() {
-				if code := Browse(c.args); code == 0 {
-					t.Fatal("must refuse")
-				}
-			})
-			harness.MustContainAll(t, "refusal", out+errOut, c.want...)
-			if len(signals(fake)) != 0 || len(fake.RequestLog()) != 0 {
-				t.Errorf("a refused argument still reached the wire: %v %v", signals(fake), ops(fake))
-			}
-		})
-	}
-}
-
 func TestBrowseReportsARejection(t *testing.T) {
 	fake, restore := withFake(t)
 	defer restore()
@@ -334,7 +191,9 @@ func TestBrowseReportsARejection(t *testing.T) {
 func TestBeckonSparkleEmitsSparkleNotFocusInProcess(t *testing.T) {
 	fake, restore := withFake(t)
 	defer restore()
-	fake.Counted(0) // an empty room, stated — see the browse test above
+	// An empty room, stated and not defaulted: a fresh fake's emit is
+	// uncounted, which prints a different line.
+	fake.Counted(0)
 
 	out := harness.CaptureStdout(t, func() {
 		if code := Beckon([]string{"--resource", "res-42", "--annotation", "ref-a", "--sparkle"}); code != 0 {

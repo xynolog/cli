@@ -35,12 +35,14 @@ Reports, by what each service is part of:
   ISSUER         the shared Keycloak and its PostgreSQL, which keep every
                  knowledge base's realm here
   KNOWLEDGE WORKERS
-                 the Browser and the worker, where people and agents work
+                 the worker, which does every knowledge base's jobs
   PROVIDERS      inference and embedding, with the models each KB uses
   TELEMETRY      the collector, Jaeger and Prometheus
 
 The services in the last four serve every knowledge base, each shown once,
-naming the knowledge bases it serves when the report covers several.
+naming the knowledge bases it serves when the report covers several. A
+shared container that another version of xynolog started, and that this one
+runs nothing in, is shown after them by its own name.
 --service <name> shows that service's row alone: its runtime, state and the
 address it was asked at.
 
@@ -148,23 +150,6 @@ func Status(args []string) int {
 			return 1
 		}
 	}
-	// --service browser asks about the Browser, which belongs to no stack, so
-	// it reads no stack's record.
-	if service == "browser" && repoFlag == "" {
-		ss := LoadStackSet()
-		if ss.refuseUnreadable(u) {
-			return 1
-		}
-		answers := askRuntimesOnce()
-		r := browserRow(ss, answers)
-		printRowHeader()
-		printRow(u, r, nil)
-		answers.warnUnknown(u)
-		if r.healthy {
-			return 0
-		}
-		return 1
-	}
 	if repoFlag != "" && (rootFlag != "" || service != "") {
 		u.Fail("--repo names a remote stack; --root/--service name the local one.")
 		return 1
@@ -251,6 +236,7 @@ func Status(args []string) int {
 			}
 		}
 		healthy = printMachineServed(u, views, ss, answers) && healthy
+		printUnplacedShared(u, ss, answers)
 	}
 	answers.warnUnknown(u)
 	if service == "" && verbose {
@@ -268,72 +254,6 @@ func Status(args []string) int {
 		return 1
 	}
 	return 0
-}
-
-// BrowserProbe answers the two questions anything that wants to reach the
-// Browser has to ask: WHERE is it, and is it up?
-//
-// Endpoint is an ORIGIN and never a path. That line is a decision — the
-// launcher knows where the Browser is and none of its routes: it publishes
-// the container's host port and records the endpoint, so
-// `http://localhost:3000` is its own fact — `/know/resource/<id>` is the
-// Browser's, and mirroring it here would drift silently the day the route
-// moves. If you find yourself adding a route to a Go file, that decision was
-// reopened without saying so.
-type BrowserProbe struct {
-	Endpoint string // origin: flag override → record; "" when neither names one
-	Running  bool   // the endpoint answers — the only test of "can a human open this"
-	State    string // container state; "" when no container carries either handle
-	Unknown  bool   // State is "" and a runtime that might hold the container did not answer
-	// Container: the launcher's record of the container found; nil when none
-	// was, or another than the one recorded.
-	Container *ServiceState
-}
-
-// BrowserTarget probes the Browser, for browserRow and for `browse
-// --browser`, which needs the same three facts to explain an emit that
-// reached nobody: a second implementation would be a second set of bugs
-// (notably the stale-ID fallback below).
-//
-// override is `--browser-url`, taking precedence over the record. With
-// neither there is no endpoint to probe: the launcher started no Browser it
-// knows the port of. answers: what each runtime said when the report began.
-func BrowserTarget(ss *StackSet, override string, answers *runtimeAnswers) BrowserProbe {
-	name := sharedContainer("browser")
-	b := ss.Shared[name]
-	var p BrowserProbe
-	handle := name
-	if b != nil {
-		if b.Endpoint != "" {
-			p.Endpoint = b.Endpoint
-		}
-		if b.ID != "" {
-			handle = b.ID
-		}
-	}
-	if override != "" {
-		p.Endpoint = override
-	}
-	p.Running = p.Endpoint != "" && probeHealth(p.Endpoint)
-	// Query only the runtime the record names — a record must narrow the
-	// sweep, same rule the stack table keeps. No record: all installed.
-	rts := installedRuntimes()
-	runsUnder := ""
-	if b != nil && b.Runtime != "" && onPath(b.Runtime) {
-		rts, runsUnder = []string{b.Runtime}, b.Runtime
-	} else if answers != nil {
-		runsUnder, _ = machineRuntime()
-	}
-	p.State, _, p.Unknown = answers.inspect(rts, handle, runsUnder)
-	if b != nil && p.State != "" && runsUnder == b.Runtime {
-		p.Container = b
-	}
-	if p.State == "" && !p.Unknown && handle != name {
-		// A stale recorded ID must not contradict a live endpoint ("absent"
-		// beside ✓): the stable name is the fallback truth.
-		p.State, _, p.Unknown = answers.inspect(rts, name, runsUnder)
-	}
-	return p
 }
 
 // stackSelection: the local stacks status reports, and how they were chosen.
@@ -637,26 +557,34 @@ func issuerServerRow(ss *StackSet, answers *runtimeAnswers, views []stackView) (
 			serves = append(serves, v.name)
 		}
 	}
-	r := statusRow{role: "identity", rt: "—", rec: rec, container: rec}
 	if rec == nil {
-		r.word, r.hint = "absent", "a start of a knowledge base that names it (spec.issuer.shared) runs it"
-		return r, serves
+		return statusRow{role: "identity", rt: "—", word: "absent",
+			hint: "a start of a knowledge base that names it (spec.issuer.shared) runs it"}, serves
 	}
+	r := sharedRecordRow("identity", name, rec, answers)
 	// The issuer the launcher runs is Keycloak, as its document's type is.
 	r.product = driverDisplay("identity", "keycloak")
+	return r, serves
+}
+
+// sharedRecordRow: the row named label of the shared container name, read from
+// rec, its own record: its state under the runtime that ran it, and its
+// health where the start that ran it asked.
+func sharedRecordRow(label, name string, rec *ServiceState, answers *runtimeAnswers) statusRow {
+	r := statusRow{role: label, rt: "—", rec: rec, container: rec, probe: rec.Endpoint}
 	state, rt, unanswered := answers.inspect([]string{rec.Runtime}, sharedHandles(rec.Runtime, name, rec)[0], rec.Runtime)
 	if rt != "" {
 		r.rt = rt
 	}
-	r.word, r.probe, r.unknown = state, rec.Endpoint, unanswered
+	r.word, r.unknown = state, unanswered
 	switch {
 	case r.unknown:
 		r.word = "unknown"
 	case r.word == "":
 		r.word = "absent"
 	}
-	r.healthy = roleHealthy("identity", rec.Endpoint)
-	return r, serves
+	r.healthy = probeHealth(rec.Endpoint)
+	return r
 }
 
 // machineServedRow: the row of the machine's container for role, one of
@@ -672,23 +600,13 @@ func machineServedRow(ss *StackSet, answers *runtimeAnswers, views []stackView, 
 			serves = append(serves, v.name)
 		}
 	}
-	r := statusRow{role: role, product: driverDisplay(role, probeDriver(role)), rt: "—", rec: rec, container: rec}
+	product := driverDisplay(role, probeDriver(role))
 	if rec == nil {
-		r.word, r.hint = "absent", "a start of a knowledge base that names it shared runs it"
-		return r, serves
+		return statusRow{role: role, product: product, rt: "—", word: "absent",
+			hint: "a start of a knowledge base that names it shared runs it"}, serves
 	}
-	state, rt, unanswered := answers.inspect([]string{rec.Runtime}, sharedHandles(rec.Runtime, name, rec)[0], rec.Runtime)
-	if rt != "" {
-		r.rt = rt
-	}
-	r.word, r.probe, r.unknown = state, rec.Endpoint, unanswered
-	switch {
-	case r.unknown:
-		r.word = "unknown"
-	case r.word == "":
-		r.word = "absent"
-	}
-	r.healthy = roleHealthy(role, rec.Endpoint)
+	r := sharedRecordRow(role, name, rec, answers)
+	r.product = product
 	return r, serves
 }
 
@@ -717,38 +635,21 @@ func printMachineServed(u *UI, views []stackView, ss *StackSet, answers *runtime
 	return healthy
 }
 
-// browserRow: the Browser's row. It belongs to no stack, so it reads its own
-// record; the image tag shows browser-vs-stack skew, since a kept Browser
-// can outlive several stacks.
-func browserRow(ss *StackSet, answers *runtimeAnswers) statusRow {
-	b := ss.Shared[sharedContainer("browser")]
-	p := BrowserTarget(ss, "", answers)
-	r := statusRow{role: "browser", rt: "—", word: p.State, probe: p.Endpoint, healthy: p.Running, unknown: p.Unknown, container: p.Container}
-	if b != nil && b.Runtime != "" {
-		r.rt = b.Runtime
+// printUnplacedShared prints a section for the shared containers another
+// version of the launcher started and no role of this one runs in
+// (unplacedShared), each by its container's name, from its own record. They are
+// reported and never counted: nothing this launcher runs needs them.
+func printUnplacedShared(u *UI, ss *StackSet, answers *runtimeAnswers) {
+	names := unplacedShared(ss)
+	if len(names) == 0 {
+		return
 	}
-	if p.Unknown {
-		r.word = "unknown"
+	u.Section("STARTED BY ANOTHER VERSION")
+	printRowHeader()
+	for _, name := range names {
+		printRow(u, sharedRecordRow(name, name, ss.Shared[name], answers), nil)
 	}
-	if !p.Running && r.word == "" {
-		r.word, r.probe, r.hint = "absent", "", "any xynolog start brings it up (or: xynolog start --service browser)"
-		return r
-	}
-	if r.word == "" {
-		r.word = "absent"
-	}
-	if r.probe == "" {
-		r.hint = "not recorded here"
-	}
-	r.detail = "discovery-synced"
-	if b != nil && b.Image != "" {
-		// A verified image is recorded by its digest too; the tag is before it.
-		tagged, _, _ := strings.Cut(b.Image, "@")
-		if i := strings.LastIndexByte(tagged, ':'); i > 0 {
-			r.detail = "images " + tagged[i+1:] + " · " + r.detail
-		}
-	}
-	return r
+	fmt.Printf("  %s\n", u.Dim("this version runs nothing in these; xynolog stop stops them with the last stack"))
 }
 
 // printRowHeader: the header of a table of rows. One STATUS cell — mark +
@@ -940,17 +841,12 @@ type sharedRow struct {
 // printSharedGroup prints a section of the services every knowledge base
 // shares: each once, naming the knowledge bases it serves when the report
 // covers more than one, with the models each uses beneath it. Returns
-// whether every counted one is healthy. The Browser is reported and never
-// counted: a stack is healthy whether or not anyone is viewing it.
+// whether every counted one is healthy.
 func printSharedGroup(u *UI, g serviceGroup, views []stackView, ss *StackSet, answers *runtimeAnswers, ceilings func(stackView) modelCeilings) bool {
 	u.Section(strings.ToUpper(strings.ReplaceAll(string(g.name), "-", " ")))
 	printRowHeader()
 	healthy := true
 	for _, role := range g.roles {
-		if role == "browser" {
-			printRow(u, browserRow(ss, answers), nil)
-			continue
-		}
 		if role == "identity" {
 			// Counted when a knowledge base the report covers signs in at it.
 			r, serves := issuerServerRow(ss, answers, views)
@@ -1415,7 +1311,7 @@ func storedTokenState(base, token string) api.SessionState {
 // in, under --verbose only — the everyday report leads with roots and stacks
 // instead. It names only directories something is kept in:
 //
-//   - the state home (the stack record, the registry, sign-ins, discovery),
+//   - the state home (the stack record, the registry, sign-ins),
 //     and the data home where the system keeps the two apart;
 //   - the launcher's log, the live config staging, and the Ollama model cache
 //     a container run may share;
@@ -1442,7 +1338,7 @@ func printLauncherPaths(u *UI) {
 	}
 	state, data := StateDir(), dataDir()
 	if state != "" {
-		row("state", state, "stack record, registry, sign-ins, discovery")
+		row("state", state, "stack record, registry, sign-ins")
 	}
 	if data != "" && data != state {
 		row("data", data, "each knowledge base's stores and kept secrets")

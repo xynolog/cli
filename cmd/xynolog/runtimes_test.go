@@ -87,14 +87,14 @@ func TestAStartWithoutAnImageBuiltHereReadsNoSecret(t *testing.T) {
 	s := newScenario(t, "container", "op")
 	localImages(t, s)
 	secretFromOp(t, s)
-	mark(t, s, "images-missing", "ghcr.io/xynolog/xynolog-gateway:local\nghcr.io/xynolog/xynolog-browser:local\n")
+	mark(t, s, "images-missing", "ghcr.io/xynolog/xynolog-gateway:local\nghcr.io/xynolog/xynolog-worker:local\n")
 	stdout, stderr, code := s.run(t, "start", "--config", "anthropic")
 	if code == 0 {
 		t.Fatalf("a start without its images must be refused\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
 	mustContain(t, "the refusal", stdout+stderr,
-		"ghcr.io/xynolog/xynolog-gateway:local, ghcr.io/xynolog/xynolog-browser:local",
-		"make build builds every image, or make gateway, make browser")
+		"ghcr.io/xynolog/xynolog-gateway:local, ghcr.io/xynolog/xynolog-worker:local",
+		"make build builds every image, or make gateway, make worker")
 	mustNotContain(t, "the start's commands", s.argv(t), "op read", "container run")
 }
 

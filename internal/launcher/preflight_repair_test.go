@@ -73,7 +73,7 @@ func TestARefusalNamesTheRepairForItsCauseAtThisIssuer(t *testing.T) {
 			var passed bool
 			_, got := harness.CaptureOutput(t, func() {
 				x := &liveExec{u: NewUI(true)}
-				passed = x.preflightIdentity(issuer, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, c.access)
+				passed = x.preflightIdentity(issuer, testAudience, testAccounts(), 0, c.access)
 			})
 			if passed {
 				t.Fatal("the check passed")
@@ -99,7 +99,7 @@ func TestAStartGoesOnWithAWorkerNobodyNamed(t *testing.T) {
 		return http.StatusOK, grantBody(healthyClaims(clientID, "name"))
 	})
 	stdout, stderr := harness.CaptureOutput(t, func() {
-		(&liveExec{u: NewUI(false)}).preflightIdentity(srv.URL, testAudience, testAccounts(), 0, catalogBrowser().Spec.Port, realmElsewhere)
+		(&liveExec{u: NewUI(false)}).preflightIdentity(srv.URL, testAudience, testAccounts(), 0, realmElsewhere)
 	})
 	harness.MustContainAll(t, "stdout", stdout, "xynolog-worker-local: the token carries no `name`", "Service accounts: 7 verified at the realm")
 	if strings.Contains(stderr, "cannot use the accounts") {

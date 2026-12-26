@@ -300,10 +300,9 @@ func startedContainers(t *testing.T, argv string) map[string]startedContainer {
 	return started
 }
 
-// statusServices: every service status.snapshot answers for s, the knowledge
-// base's and then the shared, asked of a control server that ends with the
-// call.
-func statusServices(t *testing.T, s *scenario) []api.ServiceStatus {
+// statusSnapshot: what status.snapshot answers for s, asked of a control
+// server that ends with the call.
+func statusSnapshot(t *testing.T, s *scenario) api.StatusSnapshotResult {
 	t.Helper()
 	c := startControl(t, s)
 	answer, _ := c.call("status.snapshot", map[string]any{})
@@ -311,10 +310,102 @@ func statusServices(t *testing.T, s *scenario) []api.ServiceStatus {
 		t.Errorf("xynolog control ended with %v when its stdin closed, want exit 0", err)
 	}
 	var snapshot api.StatusSnapshotResult
-	if err := json.Unmarshal(answer, &snapshot); err != nil || len(snapshot.KnowledgeBases) != 1 {
+	if err := json.Unmarshal(answer, &snapshot); err != nil {
 		t.Fatalf("status.snapshot answered %s: %v", answer, err)
 	}
+	return snapshot
+}
+
+// statusServices: every service the status gives for s, its one knowledge
+// base's and then the shared.
+func statusServices(t *testing.T, s *scenario) []api.ServiceStatus {
+	t.Helper()
+	snapshot := statusSnapshot(t, s)
+	if len(snapshot.KnowledgeBases) != 1 {
+		t.Fatalf("status.snapshot answered for %d knowledge bases, want one: %+v", len(snapshot.KnowledgeBases), snapshot.KnowledgeBases)
+	}
 	return slices.Concat(snapshot.KnowledgeBases[0].Services, snapshot.Shared)
+}
+
+// addressesGiven: each address the status gives a knowledge base at, as JSON
+// with its members in order.
+func addressesGiven(t *testing.T, s *scenario) []string {
+	t.Helper()
+	var given []string
+	for _, kb := range statusSnapshot(t, s).KnowledgeBases {
+		if kb.Kb == nil {
+			continue
+		}
+		text, err := json.Marshal(kb.Kb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var members map[string]any
+		if err := json.Unmarshal(text, &members); err != nil {
+			t.Fatal(err)
+		}
+		if text, err = json.Marshal(members); err != nil {
+			t.Fatal(err)
+		}
+		given = append(given, string(text))
+	}
+	slices.Sort(given)
+	return given
+}
+
+// The status gives a knowledge base the address it answers at on this machine:
+// a local one's gateway, a codespace one's forward. With it go its identity
+// and where it runs, and nothing else: a secret least of all.
+func TestTheStatusGivesAKnowledgeBaseItsAddress(t *testing.T) {
+	const (
+		local     = `{"did":"did:web:example.github.io:test-kb","host":"localhost","managedBy":"xynolog-launcher","placement":"local","port":4000,"siteName":"Test Knowledge Base"}`
+		codespace = `{"did":"did:web:example.github.io:test-kb","host":"localhost","managedBy":"xynolog-launcher","placement":"codespace","port":4000,"repo":"` + csRepo + `"}`
+	)
+	at4001 := strings.Replace(codespace, "4000", "4001", 1)
+	type step struct {
+		args  []string
+		given []string
+	}
+	for _, c := range []struct {
+		name     string
+		sequence []step
+	}{
+		// A did names a knowledge base, not a running copy of it: a clone and a
+		// codespace of one repository are one knowledge base at two addresses,
+		// and neither hides the other. The local stack holds 4000, so the
+		// forward is given the next port. A stack that is gone is at no address.
+		{"one in two places at both", []step{
+			{[]string{"start", "--runtime", "container"}, []string{local}},
+			{[]string{"start", "--runtime", "codespace"}, []string{at4001, local}},
+			{[]string{"stop", "--repo", csRepo, "--delete"}, []string{local}},
+			{[]string{"stop", "--runtime", "container"}, nil},
+		}},
+		// One process holds a port, so one knowledge base is at it. A local
+		// start drops the forward that holds its port, whose record keeps the
+		// port and says nothing answers there: then, and once the local stack
+		// is gone too.
+		{"a dropped forward at none", []step{
+			{[]string{"start", "--runtime", "codespace"}, []string{codespace}},
+			{[]string{"start", "--runtime", "container"}, []string{local}},
+			{[]string{"stop", "--runtime", "container"}, nil},
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newCodespaceScenario(t)
+			for _, step := range c.sequence {
+				if stdout, stderr, code := s.run(t, step.args...); code != 0 {
+					t.Fatalf("%v: exit %d\nstdout:\n%s\nstderr:\n%s", step.args, code, stdout, stderr)
+				}
+				// Asked from outside the clone, the status is of every stack.
+				s.cwd, s.noGitRoot = t.TempDir(), true
+				given := addressesGiven(t, s)
+				s.cwd, s.noGitRoot = "", false
+				if !slices.Equal(given, step.given) {
+					t.Errorf("after %v the addresses are\n  %v\nwant\n  %v", step.args, given, step.given)
+				}
+			}
+		})
+	}
 }
 
 // The status says which container each running service is in, as the start ran
@@ -420,7 +511,6 @@ func TestTheStatusForgetsAContainerAStartReplaced(t *testing.T) {
 		{"metrics", "9090", "prometheus", []string{"--service", "metrics"}},
 		{"vectors", "6330", "qdrant", []string{"--service", "vectors"}},
 		{"inference", "11434", "ollama", []string{"--service", "inference"}},
-		{"browser", "3000", "browser", []string{"--service", "browser"}},
 	} {
 		t.Run(string(c.role), func(t *testing.T) {
 			s := newScenario(t, "container")
@@ -480,19 +570,19 @@ func TestAStartKeepsAServiceThatCameUpLate(t *testing.T) {
 	mustContain(t, "the next start", stdout, "metrics — Prometheus already running")
 }
 
-// A start that stopped nothing has nothing to forget: the Browser runs under
-// another runtime, holds its port there, and is in the container it was.
+// A start that ran nothing has nothing to forget: another program holds the
+// port, so the service is in the container it was, under the runtime it was.
 func TestTheStatusKeepsAContainerAStartDidNotReplace(t *testing.T) {
 	s := newScenario(t, "container", "docker")
 	if _, stderr, code := s.run(t, "start", "--runtime", "docker"); code != 0 {
 		t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
 	}
-	before := *readSharedRecords(t, s).Shared["xynolog-browser"]
-	s.extraEnv = append(s.extraEnv, "FAKERT_LSOF_3000=12345", "FAKERT_PS_12345=com.docker.backend")
-	if stdout, _, code := s.run(t, "start", "--service", "browser", "--runtime", "container"); code == 0 {
-		t.Fatalf("a second Browser was started on the port of the first:\n%s", stdout)
+	before := *readSharedRecords(t, s).Shared["xynolog-prometheus"]
+	s.extraEnv = append(s.extraEnv, "FAKERT_LSOF_9090=12345", "FAKERT_PS_12345=prometheus")
+	if stdout, _, code := s.run(t, "start", "--service", "metrics", "--runtime", "container"); code == 0 {
+		t.Fatalf("a Prometheus was started on a port another program holds:\n%s", stdout)
 	}
-	after := *readSharedRecords(t, s).Shared["xynolog-browser"]
+	after := *readSharedRecords(t, s).Shared["xynolog-prometheus"]
 	if before.Memory == "" || after.ID != before.ID || after.Image != before.Image || after.Memory != before.Memory ||
 		after.StartedAt != before.StartedAt || after.Runtime != before.Runtime {
 		t.Errorf("the record is %+v, was %+v", after, before)
@@ -524,6 +614,17 @@ func imageOf(t *testing.T, s *scenario, name string, ran startedContainer) strin
 // or none for "".
 func recordMemory(t *testing.T, s *scenario, memories map[string]string) {
 	t.Helper()
+	editSharedRecords(t, s, func(shared map[string]any) {
+		for name, memory := range memories {
+			shared[name].(map[string]any)["memory"] = memory
+		}
+	})
+}
+
+// editSharedRecords has edit change the shared containers' records in
+// stack.json, by container name.
+func editSharedRecords(t *testing.T, s *scenario, edit func(shared map[string]any)) {
+	t.Helper()
 	path := statePathFor(s.home)
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -533,10 +634,13 @@ func recordMemory(t *testing.T, s *scenario, memories map[string]string) {
 	if err := json.Unmarshal(text, &state); err != nil {
 		t.Fatal(err)
 	}
-	for name, memory := range memories {
-		record := state["shared"].(map[string]any)[name].(map[string]any)
-		record["memory"] = memory
+	// A machine that runs no shared container has no member for them.
+	shared, ok := state["shared"].(map[string]any)
+	if !ok {
+		shared = map[string]any{}
+		state["shared"] = shared
 	}
+	edit(shared)
 	if text, err = json.Marshal(state); err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +663,6 @@ func TestTheStatusNamesThePagesAPersonOpens(t *testing.T) {
 		}
 	}
 	want := map[api.ServiceRole]string{
-		"browser":   "http://localhost:3000/",
 		"graph":     "http://localhost:7474/browser/",
 		"vectors":   "http://192.168.64.1:6330/dashboard",
 		"traces":    "http://localhost:16686/",

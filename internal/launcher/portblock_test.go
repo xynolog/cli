@@ -146,10 +146,10 @@ func TestABlockPlacesEveryPortTheLauncherChooses(t *testing.T) {
 
 // Below block 101 no port a block places meets one another block places, or
 // one of the machine's containers' (portStride): the shared worker's and
-// telemetry's, the issuer's and its PostgreSQL's, the Browser's and the shared
-// Qdrant's, each as the launcher's catalog writes its document. Each block's
-// stack runs its own Qdrant and publishes its gateway where init writes it on
-// that block, so every port a block can claim is claimed.
+// telemetry's, the issuer's and its PostgreSQL's, and the shared Qdrant's, each
+// as the launcher's catalog writes its document. Each block's stack runs its
+// own Qdrant and publishes its gateway where init writes it on that block, so
+// every port a block can claim is claimed.
 func TestNoBlockBelow101MeetsAnotherOrAMachineContainersPort(t *testing.T) {
 	st := fixtureStack(t, "ollama-gemma")
 	ownVectors(st)
@@ -163,7 +163,6 @@ func TestNoBlockBelow101MeetsAnotherOrAMachineContainersPort(t *testing.T) {
 	issuer := catalogIssuer().Spec
 	machine[issuer.Port] = "identity"
 	machine[*issuer.Database.Port] = "identity-store"
-	machine[catalogBrowser().Spec.Port] = "browser"
 	machine[catalogVectorStore().Spec.Port] = "vectors"
 	placedBy := map[int]int{}
 	for block := range 101 {

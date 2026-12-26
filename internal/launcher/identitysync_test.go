@@ -428,7 +428,7 @@ func TestIdentitySyncTouchesNoAccounts(t *testing.T) {
 func TestIdentitySyncReportsAnAdminLoginFailure(t *testing.T) {
 	s := newStubAdmin(t, "xynolog", nil)
 	s.badLogin = true
-	_, err := syncRealm(s.srv.URL, "xynolog", "admin", "wrong", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts())
+	_, err := syncRealm(s.srv.URL, "xynolog", "admin", "wrong", "xynolog-gateway", 300, testAccounts())
 	if err == nil {
 		t.Fatal("want an error when the bootstrap admin credential is refused")
 	}
@@ -722,7 +722,7 @@ func TestIdentitySyncReportsARefusedChange(t *testing.T) {
 	reps[len(reps)-1] = olderWorker(reps[len(reps)-1])
 	s := newStubAdmin(t, "xynolog", reps)
 	s.refuseWrites = true
-	_, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts())
+	_, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, testAccounts())
 	if err == nil || !strings.Contains(err.Error(), "updating xynolog-worker-local: roles: HTTP 403") {
 		t.Errorf("err = %v, want the client, the claim and the answer", err)
 	}
@@ -789,8 +789,8 @@ func TestIdentitySyncBringsTheWorkersClientToThisMachinesKey(t *testing.T) {
 	}
 }
 
-// A realm imported before the portless loopback rule pins :3000, and a
-// Browser document naming another port then produces a stack nobody can sign
+// A realm imported before the portless loopback rule pins :3000, and an
+// application listening on another port then meets a stack it can sign nobody
 // in to.
 func TestIdentitySyncAddsMissingLoopbackRedirects(t *testing.T) {
 	reps := append(allAccountReps(),
@@ -798,7 +798,7 @@ func TestIdentitySyncAddsMissingLoopbackRedirects(t *testing.T) {
 		map[string]any{"clientId": xynolog.ScriptClientID})
 	s := newStubAdmin(t, "xynolog", reps)
 
-	rep, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts())
+	rep, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, testAccounts())
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -831,7 +831,7 @@ func TestIdentitySyncDisablesTheImplicitFlow(t *testing.T) {
 		map[string]any{"clientId": xynolog.ScriptClientID})
 	s := newStubAdmin(t, "xynolog", reps)
 
-	if _, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts()); err != nil {
+	if _, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, testAccounts()); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 	patch, ok := s.updated[xynolog.BrowserClientID]
@@ -852,7 +852,7 @@ func TestIdentitySyncCorrectsTheAccessTokenLifespan(t *testing.T) {
 	s := newStubAdmin(t, "xynolog", reps)
 	s.realmCfg = map[string]any{"accessTokenLifespan": float64(1800)}
 
-	if _, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts()); err != nil {
+	if _, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, testAccounts()); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
 	patch, ok := s.updated["<realm>"]
@@ -864,16 +864,16 @@ func TestIdentitySyncCorrectsTheAccessTokenLifespan(t *testing.T) {
 	}
 }
 
-// correctRealm: the clients of a realm sync has nothing to change in, for a
-// Browser on the default port and 300-second tokens.
+// correctRealm: the clients of a realm sync has nothing to change in, for
+// 300-second tokens.
 func correctRealm() []map[string]any {
 	// The accounts carry their mappers, each stamping exactly what the realm
 	// document renders, so bringing the claims up to date is proven idempotent
 	// too, not only the client-level fields.
 	return append(allAccountReps(),
-		// A correct realm carries the port-ful web origins too: CORS origins
-		// are matched exactly, so the portless redirect URIs beside them
-		// cannot stand in for the Browser's real origin.
+		// What somebody else, or another version of the launcher, registered
+		// beside the loopback redirects stays: a redirect to another address,
+		// and web origins, of which sync writes none and takes none away.
 		map[string]any{"clientId": xynolog.BrowserClientID, "implicitFlowEnabled": false,
 			"redirectUris": []any{"http://localhost/*", "http://127.0.0.1/*", "http://10.0.0.5:3000/*"},
 			"webOrigins":   []any{"http://localhost:3000", "http://127.0.0.1:3000", "http://10.0.0.5:3000"}},
@@ -886,7 +886,7 @@ func TestIdentitySyncLeavesACorrectRealmAlone(t *testing.T) {
 	s := newStubAdmin(t, "xynolog", correctRealm())
 	s.realmCfg = map[string]any{"accessTokenLifespan": float64(300)}
 
-	rep, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts())
+	rep, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, testAccounts())
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -938,81 +938,5 @@ func TestIdentityVerbRejectsAFlagWithNoValue(t *testing.T) {
 func TestIdentityVerbRejectsAnUnknownFlag(t *testing.T) {
 	if code := Identity([]string{"sync", "--realm", "xynolog"}); code != 1 {
 		t.Fatalf("exit %d for an unknown flag, want 1 — a typo must not be read as a default run", code)
-	}
-}
-
-// Sync adds the browser client's missing loopback web origins. A realm
-// imported before those origins were explicit carries `webOrigins: ["+"]`, so
-// Keycloak derives its CORS origins from the PORTLESS loopback redirects and
-// the Browser's real origin is in no set at all. The realm imports once, so
-// sync is the only way an existing knowledge base gets the repair — and the
-// preflight's finding names this command by name.
-func TestIdentitySyncAddsMissingBrowserWebOrigins(t *testing.T) {
-	reps := append(allAccountReps(),
-		map[string]any{"clientId": xynolog.BrowserClientID, "webOrigins": []any{"+"}},
-		map[string]any{"clientId": xynolog.ScriptClientID})
-	s := newStubAdmin(t, "xynolog", reps)
-
-	rep, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts())
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	patch, ok := s.updated[xynolog.BrowserClientID]
-	if !ok {
-		t.Fatal("a realm deriving its origins was left deriving them")
-	}
-	origins, _ := json.Marshal(patch["webOrigins"])
-	for _, want := range loopbackWebOrigins(catalogBrowser().Spec.Port) {
-		if !strings.Contains(string(origins), want) {
-			t.Errorf("patch does not add %s: %s", want, origins)
-		}
-	}
-	// Removing nothing is what makes sync safe against a customised realm —
-	// including the LAN origin this command cannot re-derive.
-	if !strings.Contains(string(origins), `"+"`) {
-		t.Errorf("the existing entry was dropped: %s", origins)
-	}
-	if len(rep.updated) == 0 {
-		t.Error("the repair was not reported")
-	}
-}
-
-// The Browser's document moves the Browser, so sync writes the origin for the
-// port it is told about — that is what makes "move the Browser, then sync"
-// actually work.
-func TestIdentitySyncWritesTheBrowsersActualPort(t *testing.T) {
-	reps := append(allAccountReps(),
-		map[string]any{"clientId": xynolog.BrowserClientID, "webOrigins": []any{"+"}},
-		map[string]any{"clientId": xynolog.ScriptClientID})
-	s := newStubAdmin(t, "xynolog", reps)
-
-	if _, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, 3001, testAccounts()); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	origins, _ := json.Marshal(s.updated[xynolog.BrowserClientID]["webOrigins"])
-	if !strings.Contains(string(origins), "http://localhost:3001") {
-		t.Errorf("sync did not write the moved port: %s", origins)
-	}
-}
-
-// Idempotent: a realm already carrying the origins is not patched again.
-func TestIdentitySyncLeavesCorrectWebOriginsAlone(t *testing.T) {
-	origins := []any{}
-	for _, o := range loopbackWebOrigins(catalogBrowser().Spec.Port) {
-		origins = append(origins, o)
-	}
-	reps := append(allAccountReps(),
-		map[string]any{"clientId": xynolog.BrowserClientID, "webOrigins": origins,
-			"redirectUris": []any{"http://localhost/*", "http://127.0.0.1/*"}},
-		map[string]any{"clientId": xynolog.ScriptClientID})
-	s := newStubAdmin(t, "xynolog", reps)
-
-	if _, err := syncRealm(s.srv.URL, "xynolog", "admin", "pw", "xynolog-gateway", 300, catalogBrowser().Spec.Port, testAccounts()); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if patch, ok := s.updated[xynolog.BrowserClientID]; ok {
-		if _, touched := patch["webOrigins"]; touched {
-			t.Errorf("a realm already carrying the origins was patched: %v", patch["webOrigins"])
-		}
 	}
 }

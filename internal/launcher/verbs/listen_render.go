@@ -3,14 +3,14 @@ package verbs
 // listen_render.go — the human half of `xynolog listen`.
 //
 // One line per event, with whatever identifier the payload happens to carry,
-// is enough to follow a job and not enough to read a room. A tour guide
-// watches this stream to decide whether the participant is engaging, which
-// makes the rendering a deliverable rather than a diagnostic.
+// is enough to follow a job and not enough to read a room. Whoever beckons
+// watches this stream to see who is there and what they do, which makes the
+// rendering a deliverable rather than a diagnostic.
 //
-// Three things a guide needs that the raw stream does not give:
+// Three things a reader needs that the raw stream does not give:
 //
-//   - NAMES, not ids. `browse:resource-viewed` carries a resourceId; the guide
-//     knows their tour by title. Names are prefetched ONCE at startup (see
+//   - NAMES, not ids. An event carries a resourceId, and a person knows the
+//     resource by its title. Names are prefetched ONCE at startup (see
 //     prefetchResourceNames) rather than resolved per event: a request per
 //     event would hold the line it renders behind a round trip, and one up
 //     front costs a console nothing.
@@ -18,9 +18,9 @@ package verbs
 //     a number. Kept by connectionId, never by participant: one person with two
 //     tabs is two connections, and a map keyed on the DID would report one
 //     viewer for two and none when the duplicate closes.
-//   - HONESTY about what is missing. The stream is inbound only — the guide's
-//     own cues are not echoed back — so the header says so rather than letting
-//     silence read as "the cue never arrived".
+//   - HONESTY about what is missing. The stream is inbound only — a person's
+//     own beckons are not echoed back — so the header says so rather than
+//     letting silence read as "it never arrived".
 //
 // `--json` is deliberately untouched by all of this: scripts parse it, and a
 // human rendering that leaked into the machine one would break them.
@@ -117,7 +117,7 @@ func (r *listenRenderer) line(u *launcher.UI, frame xynolog.Frame) string {
 }
 
 // plural renders "1 connection" / "2 connections" — English-only, which is
-// what the CLI is. (The Browser localizes; this does not.)
+// what the CLI is.
 func plural(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun

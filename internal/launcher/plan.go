@@ -449,9 +449,7 @@ func planPortChecks(plan *launchPlan, e exposure) []portNeed {
 		checks = append(checks, rolePortNeeds(plan, role, e)...)
 	}
 	// The gateway's port is config-owned; every other Xynolog port is
-	// launcher fiat, on the knowledge base's port block. No browser here: the
-	// Browser is not a stack member — its port is checked inside flowBrowser,
-	// and only when (re)starting.
+	// launcher fiat, on the knowledge base's port block.
 	gateway := portNeed{plan.GatewayPort, "Gateway"}
 	checks = append(append(checks, gateway), e.containersSideNeed("gateway", gateway, plan.GatewayPort)...)
 	for _, role := range fiatRoles() {

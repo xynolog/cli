@@ -19,7 +19,7 @@ import (
 func TestARealmKeycloakDoesNotHoldIsCreatedFromItsDocument(t *testing.T) {
 	s := newStubAdmin(t, "example.test-kb", nil)
 	s.absent = true
-	doc := keycloakRealmJSON("example.test-kb", "did:web:example.test:kb", 3000, keycloakAccessTokenLifespan, testAccounts())
+	doc := keycloakRealmJSON("example.test-kb", "did:web:example.test:kb", keycloakAccessTokenLifespan, testAccounts())
 	created, err := ensureRealm(s.srv.URL, "example.test-kb", "right", doc)
 	if err != nil {
 		t.Fatalf("creating an absent realm: %v", err)

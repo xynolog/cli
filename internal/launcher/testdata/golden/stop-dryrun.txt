@@ -110,13 +110,6 @@ podman stop xynolog-ollama
 podman rm xynolog-ollama
 docker stop xynolog-ollama
 docker rm xynolog-ollama
-# stop the shared Browser:
-container stop xynolog-browser
-container rm xynolog-browser
-podman stop xynolog-browser
-podman rm xynolog-browser
-docker stop xynolog-browser
-docker rm xynolog-browser
 # stop the shared Qdrant:
 container stop xynolog-qdrant
 container rm xynolog-qdrant

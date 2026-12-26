@@ -53,33 +53,26 @@ func memCeilingGB(m string) float64 {
 // startCeilingsGB sums the --memory ceilings THIS start will actually
 // request. The list mirrors the flow: the stack's services the plan runs, at
 // the ceilings their documents state (launchPlan.Memory), the worker at its
-// document's when its list serves a knowledge base, the Browser at its
-// document's, and the collector; the daemons the launcher runs at the
-// ceilings theirs state; traces and metrics ride --observe. The shared
-// Ollama is not counted: it is the host's when the host has one, and only a
-// fallback container when it does not.
-func startCeilingsGB(plan *launchPlan, browser browserDocument, opts startOptions) float64 {
+// document's when its list serves a knowledge base, and the collector; the
+// daemons the launcher runs at the ceilings theirs state; traces and metrics
+// ride --observe. The shared Ollama is not counted: it is the host's when the
+// host has one, and only a fallback container when it does not.
+func startCeilingsGB(plan *launchPlan, opts startOptions) float64 {
 	sum := 0.0
-	if plan != nil {
-		for _, svc := range stackServices {
-			if plan.runs(svc) {
-				sum += memCeilingGB(plan.Memory[svc])
-			}
-		}
-		if plan.workerRuns() {
-			sum += memCeilingGB(plan.Memory["worker"])
+	for _, svc := range stackServices {
+		if plan.runs(svc) {
+			sum += memCeilingGB(plan.Memory[svc])
 		}
 	}
-	sum += memCeilingGB(string(browser.spec.Resources.Limits.Memory))
+	if plan.workerRuns() {
+		sum += memCeilingGB(plan.Memory["worker"])
+	}
 	// The collector runs on every start too, but it is not one of ours:
 	// --no-observe declines the backends, never the collector.
 	sum += memCeilingGB(descriptorFor("collector", "otel").mem)
 	if opts.observe {
 		sum += memCeilingGB(descriptorFor("traces", "jaeger").mem)
 		sum += memCeilingGB(descriptorFor("metrics", "prometheus").mem)
-	}
-	if plan == nil {
-		return sum
 	}
 	for _, role := range []string{"graph", "vectors", "identity-store", "messaging", "identity"} {
 		if rp := plan.Roles[role]; rp.Presence == presenceLauncher || rp.Presence == presenceShared {

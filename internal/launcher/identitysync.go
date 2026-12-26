@@ -53,7 +53,7 @@ type syncReport struct {
 //
 // It deletes no client and no mapper, drops no redirect URI a deployment
 // added, and never reads or writes a person's account.
-func syncRealm(adminBase, realm, adminUser, adminPass, audience string, lifespan, browserPort int, accounts realmAccounts) (syncReport, error) {
+func syncRealm(adminBase, realm, adminUser, adminPass, audience string, lifespan int, accounts realmAccounts) (syncReport, error) {
 	base := strings.TrimSuffix(adminBase, "/")
 	token, err := adminToken(base, adminUser, adminPass)
 	if err != nil {
@@ -63,7 +63,7 @@ func syncRealm(adminBase, realm, adminUser, adminPass, audience string, lifespan
 	if err != nil {
 		return rep, err
 	}
-	if err := reconcilePublicClients(base, realm, token, browserPort, &rep); err != nil {
+	if err := reconcilePublicClients(base, realm, token, &rep); err != nil {
 		return rep, err
 	}
 	if err := reconcileRealmSettings(base, realm, token, lifespan, &rep); err != nil {
@@ -74,11 +74,11 @@ func syncRealm(adminBase, realm, adminUser, adminPass, audience string, lifespan
 
 // reconcilePublicClients: the two registrations people sign in through.
 //
-// Three fields, each of which the preflight refuses or warns on: the loopback
-// redirect URIs that let the Browser's document name any port (RFC 8252
-// §7.3), the Browser's web origins, and the implicit flow, which hands the
-// access token back in a redirect fragment.
-func reconcilePublicClients(base, realm, token string, browserPort int, rep *syncReport) error {
+// Two fields, each of which the preflight refuses or warns on: the loopback
+// redirect URIs that let an application listen on any port (RFC 8252 §7.3),
+// and the implicit flow, which hands the access token back in a redirect
+// fragment.
+func reconcilePublicClients(base, realm, token string, rep *syncReport) error {
 	clients, err := existingClients(base, realm, token)
 	if err != nil {
 		return err
@@ -108,26 +108,6 @@ func reconcilePublicClients(base, realm, token string, browserPort int, rep *syn
 				// and this command cannot re-derive it.
 				patch["redirectUris"] = append(append([]string{}, have...), missing...)
 				changes = append(changes, "loopback redirect URIs added ("+strings.Join(missing, ", ")+")")
-			}
-
-			// Web origins are a SEPARATE list matched by a separate rule: CORS
-			// origins are compared exactly, so the port belongs here even
-			// though the redirect URIs above deliberately omit it. A realm
-			// carrying `"+"` derives its origins from those portless redirects
-			// and so allows the Browser's origin nowhere — the token exchange
-			// is refused and sign-in dies after a redirect that worked.
-			haveOrigins := stringsOf(c.rep["webOrigins"])
-			missingOrigins := []string{}
-			for _, want := range loopbackWebOrigins(browserPort) {
-				if !slices.Contains(haveOrigins, want) {
-					missingOrigins = append(missingOrigins, want)
-				}
-			}
-			if len(missingOrigins) > 0 {
-				// Appended for the same reason, and `"+"` is left in place:
-				// removing it would drop an origin somebody else's entry derives.
-				patch["webOrigins"] = append(append([]string{}, haveOrigins...), missingOrigins...)
-				changes = append(changes, "browser web origins added ("+strings.Join(missingOrigins, ", ")+")")
 			}
 		}
 		if len(patch) == 0 {

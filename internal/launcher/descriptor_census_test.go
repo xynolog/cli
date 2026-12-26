@@ -49,7 +49,6 @@ func TestAStacksSweepCoversEveryContainerItRuns(t *testing.T) {
 		"worker":         "the shared worker: kept or replaced by flowWorker, and stopped before the last stack by stopSharedServices, from its own record, since it serves every KB on its list",
 		"identity":       "the shared Keycloak: kept or replaced by flowIssuerServer, and stopped after the last stack, from its own record, since every KB's realm is in it",
 		"identity-store": "the shared issuer's PostgreSQL: kept or replaced by flowIssuerStore, and stopped after the last stack, from its own record, since every KB's realm is kept in it",
-		"browser":        "not a stack member — kept open across stacks, and stopped after the last stack by stopSharedServices, from its own record",
 		"inference":      "the shared Ollama: kept or replaced in the Ollama section, where a host instance may make the container unnecessary, and stopped after the last stack, from its own record",
 		"collector":      "the shared collector: kept or replaced by flowShared, and stopped after the last stack, from its own record, since it takes every KB's signals",
 		"metrics":        "the shared Prometheus: kept or replaced by flowShared, and stopped after the last stack, from its own record",
@@ -109,7 +108,7 @@ func TestAStacksContainersAreNamedForItsKnowledgeBase(t *testing.T) {
 // The `--service` vocabulary, derived from the start walk: a reader meets
 // the roles in the order they come up — one list of roles, not two.
 func TestRoleListDerivesTheStartWalk(t *testing.T) {
-	want := "traces, metrics, collector, identity-store, identity, messaging, gateway, graph, vectors, inference, embedding, archivist, librarian, dispatcher, worker, smelter, weaver, or browser"
+	want := "traces, metrics, collector, identity-store, identity, messaging, gateway, graph, vectors, inference, embedding, archivist, librarian, dispatcher, worker, smelter, or weaver"
 	if roleList != want {
 		t.Errorf("roleList =\n  %s\nwant\n  %s", roleList, want)
 	}
@@ -165,9 +164,7 @@ func TestEveryRoleHasOneGroup(t *testing.T) {
 
 // The realm's accounts are every Xynolog service that presents a token to
 // another: the stack's, each with a secret, and the shared worker, which
-// proves itself with the worker key. The Browser presents none — it is a
-// viewer, and the only Xynolog role without an account. The list is derived;
-// the literal pins it.
+// proves itself with the worker key. The list is derived; the literal pins it.
 func TestSecretClientsDeriveTheRealmAccountList(t *testing.T) {
 	assertNames(t, "secretClients", secretClients,
 		[]string{"archivist", "dispatcher", "gateway", "librarian", "smelter", "weaver"})

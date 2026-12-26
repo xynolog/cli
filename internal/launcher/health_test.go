@@ -1,6 +1,12 @@
 package launcher
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/xynolog/cli/internal/launcher/harness"
+)
 
 // healthEndpoint is the one home for the URL a start gates on and status
 // reports. The literals below pin what it derives, with a plan and without
@@ -53,7 +59,6 @@ func TestHealthEndpointReproducesTheStartGates(t *testing.T) {
 		{"collector", "otel", "http://localhost:24110/metrics"},
 		{"messaging", "jetstream", "tcp:localhost:4222"},
 		{"metrics", "prometheus", "http://localhost:9090/-/healthy"},
-		{"browser", driverXynolog, "http://localhost:3000"},
 		{"gateway", driverXynolog, "http://localhost:4000/api/health"},
 		{"worker", driverXynolog, "http://localhost:24100/health"},
 		{"smelter", driverXynolog, "http://localhost:24101/health"},
@@ -107,5 +112,45 @@ func TestEveryRoleHasAHealthEndpoint(t *testing.T) {
 		if got := healthEndpoint(role, probeDriver(role), nil, exposure{}); got == "" {
 			t.Errorf("role %q has no health endpoint — status could report nothing about it", role)
 		}
+	}
+}
+
+// ── the gateway's probe goes through the SDK ────────────────────────────
+
+// The gateway is the one role in the status table with a generated client,
+// and its probe must use it — that is the whole of "the launcher does not
+// touch the wire". Asserted by watching the ROUTE: the generic prober fetches
+// the recorded endpoint verbatim, the SDK asks its own /api/health.
+func TestRoleHealthyProbesTheGatewayThroughTheSDK(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"healthy"}`))
+	}))
+	defer srv.Close()
+
+	if !roleHealthy("gateway", srv.URL+"/api/health") {
+		t.Error("a serving gateway must read healthy")
+	}
+	// A sidecar serves /health and has no client of its own; it keeps the
+	// generic prober, and the recorded path must survive untouched.
+	if !roleHealthy("worker", srv.URL+"/health") {
+		t.Error("a serving sidecar must read healthy")
+	}
+	want := []string{"/api/health", "/health"}
+	if len(paths) != 2 || paths[0] != want[0] || paths[1] != want[1] {
+		t.Errorf("probed %v, want %v", paths, want)
+	}
+}
+
+func TestRoleHealthyReportsADeadGateway(t *testing.T) {
+	if roleHealthy("gateway", harness.DeadOrigin(t)+"/api/health") {
+		t.Error("an unreachable gateway must not read healthy")
+	}
+	// A gateway record that is not the health route falls back rather than
+	// guessing at an origin it cannot derive.
+	if roleHealthy("gateway", harness.DeadOrigin(t)) {
+		t.Error("an unreachable gateway must not read healthy on the fallback path either")
 	}
 }

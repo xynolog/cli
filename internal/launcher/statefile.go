@@ -151,11 +151,12 @@ type StackSet struct {
 	Stacks    map[string]*StackState `json:"stacks"`
 	// Shared: the containers the launcher runs for every knowledge base here rather than
 	// for one stack, by container name: the worker, the issuer (Keycloak and
-	// its PostgreSQL), the Browser, the shared Ollama, and the telemetry (the
-	// collector, Jaeger and Prometheus). Each serves every KB here, a start
-	// keeps a current one, and only the last stack's stop or a stop of its
-	// own role or group stops it. A host Ollama is the host's, and has no
-	// record.
+	// its PostgreSQL), the shared Ollama, and the telemetry (the collector,
+	// Jaeger and Prometheus). Each serves every KB here, a start keeps a
+	// current one, and only the last stack's stop or a stop of its own role
+	// or group stops it. A host Ollama is the host's, and has no record. A
+	// record another version of the launcher left, of a container this one
+	// runs no role in, stands until that stop too (unplacedShared).
 	Shared map[string]*ServiceState `json:"shared,omitempty"`
 	// IssuerProxy: the filtering proxy that serves the shared issuer to the
 	// network under `network lan` (issuerproxy.go), beside the Keycloak it
@@ -317,15 +318,11 @@ func saveStackSet(ss *StackSet) {
 	}
 	if len(ss.Stacks) == 0 && len(ss.Shared) == 0 {
 		_ = os.Remove(p)
-		writeDiscovery(ss) // empty list, not an absent file
 		return
 	}
 	ss.Schema = 3
 	ss.UpdatedAt = time.Now().UTC()
 	ss.Launcher = BuildVersion
-	// The Browser's discovery view rides every mutation — same single
-	// writer, same moments.
-	defer writeDiscovery(ss)
 	b, err := json.MarshalIndent(ss, "", "  ")
 	if err != nil {
 		return

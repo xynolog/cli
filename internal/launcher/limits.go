@@ -92,9 +92,9 @@ func fetchModelCeilings(u *UI, st *StackState) modelCeilings {
 	return out
 }
 
-// ceilingCell renders one model's ceilings. Wording matches the
+// ceilingCell renders one model's ceilings. Wording matches react-ui's
 // CollaborationPanel's, so the same model reads the same in the terminal and
-// in the browser; the shared-window sentinel is the schema's own
+// in an application; the shared-window sentinel is the schema's own
 // (maxOutputTokens === contextTokens means one window, not two ceilings).
 func ceilingCell(l api.InferenceLimits) string {
 	if l.MaxOutputTokens == l.ContextTokens {

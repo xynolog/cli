@@ -55,10 +55,10 @@ func digString(m map[string]any, path ...string) (string, bool) {
 // runStartService: the live `start --service` and `start --group` —
 // flowServices with liveExec, plus the live-only rocket summary (skipped when
 // every service is an external/absent no-op, which launches nothing).
-func runStartService(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan, browser browserDocument) int {
+func runStartService(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan) int {
 	t0 := time.Now()
 	x := &liveExec{u: u, rt: rt, kb: kb, plan: plan, lan: lan}
-	if code := flowServices(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, restart: true, browser: browser}); code != 0 {
+	if code := flowServices(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, restart: true}); code != 0 {
 		return code
 	}
 	if !slices.ContainsFunc(opts.starts, func(m groupMember) bool {
@@ -82,11 +82,11 @@ func runStartService(u *UI, rt, lan string, kb kbRoot, opts startOptions, userEn
 // plan mode.
 // Real root for the same reason as renderStartPlan: the state path is
 // plan-time truth; the kb mount keeps its placeholder via val().
-func renderServicePlan(rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan, browser browserDocument) {
+func renderServicePlan(rt, lan string, kb kbRoot, opts startOptions, userEnv []string, st *stack.Stack, plan *launchPlan) {
 	x := &planExec{rt: rt, lan: lan, kb: kb}
 	x.c("xynolog start %s --dry-run — the exact runtime commands a real", opts.asked())
 	x.c("run would execute, in order. Values known only at runtime appear as <placeholders>.")
-	x.preflight(startImages(plan, browser, opts))
-	x.stateHomeDocumentWrites(browser, plan)
-	flowServices(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, restart: true, browser: browser})
+	x.preflight(startImages(plan, opts))
+	x.stateHomeDocumentWrites(plan)
+	flowServices(x, flowCtx{plan: plan, stack: st, opts: opts, kb: kb, userEnv: userEnv, restart: true})
 }

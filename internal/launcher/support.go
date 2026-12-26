@@ -461,10 +461,10 @@ func installedRuntimes() []string {
 	return found
 }
 
-// SelectRuntime: the runtime requested, when the launcher drives it and this
+// selectRuntime: the runtime requested, when the launcher drives it and this
 // machine has it, else, with none requested, the machine's (machineRuntime).
 // ok=false: refused, and said.
-func SelectRuntime(u *UI, requested string) (string, bool) {
+func selectRuntime(u *UI, requested string) (string, bool) {
 	if requested != "" {
 		if !slices.Contains(runtimeOrder, requested) {
 			u.Fail("Unknown --runtime '%s' (expected one of: %s)", requested, strings.Join(runtimeOrder, ", "))

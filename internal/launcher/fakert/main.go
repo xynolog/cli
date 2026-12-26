@@ -670,7 +670,6 @@ func ghCodespace(args []string, joined string) {
 			// The real inner start ends with ITS summary — the codespace's own
 			// view, whose ports are wrong from the laptop.
 			fmt.Println("🚀 Xynolog stack is up  (70s)")
-			fmt.Println("  Xynolog Browser    http://localhost:3000")
 			fmt.Println("  Xynolog KB         http://localhost:4000")
 		case strings.Contains(joined, "xynolog useradd"):
 			// The remote side is a SHELL, so echo back what the shell would
@@ -1388,8 +1387,8 @@ func runtimeCmd(base string, args []string) {
 			fmt.Println(state)
 		case base == "container":
 			// FAKERT_IMAGE_<name minus xynolog-> scripts the image reference
-			// the container reports (the Browser's keep-if-current check
-			// reads it).
+			// the container reports (a shared container's keep-if-current
+			// check reads it).
 			img := os.Getenv("FAKERT_IMAGE_" + strings.TrimPrefix(name, "xynolog-"))
 			fmt.Printf(`[{"configuration":{"initProcess":{"environment":[]},"image":{"reference":%q}},"status":%q}]`+"\n", img, state)
 		default:
@@ -2379,10 +2378,8 @@ func tokenTag(authorization string) string {
 // KNOWN GAP: this predicate is per-CONTAINER, but the handler above it is
 // not — the issuer's realm routes answer on every port, so a request to the
 // gateway's port for a Keycloak path succeeds. Real stacks put those on
-// different origins, and a sign-in crosses them: the realm must list the
-// Browser's origin or the token exchange fails CORS. Closing it belongs with
-// a fake issuer that reads the realm document the launcher creates (its
-// clients, their redirect URIs and web origins).
+// different origins. Closing it belongs with a fake issuer that reads the
+// realm document the launcher creates (its clients and their redirect URIs).
 func servedRoutes(container string) (func(string) bool, error) {
 	// Third-party health routes, as served by the versions pinned in the
 	// launcher's descriptor set.
@@ -2700,20 +2697,6 @@ func serveOn(container string, routes func(string) bool, listeners []net.Listene
 				}
 				if inRealm && at == "/protocol/openid-connect/token" {
 					_ = r.ParseForm()
-					// A realm whose browser client names the Browser's real
-					// origin echoes it back; Keycloak matches web origins
-					// EXACTLY, and one that derives them from the portless
-					// loopback redirects answers 403 with no header at all.
-					// The preflight's origin probe reads this and nothing else,
-					// so a fake realm that omitted it would refuse every start.
-					// FAKERT_ORIGIN_DENY models the realm that has the defect.
-					if origin := r.Header.Get("Origin"); origin != "" {
-						if os.Getenv("FAKERT_ORIGIN_DENY") != "" {
-							jsonOut(403, map[string]any{"error": "Invalid origin"})
-							return
-						}
-						w.Header().Set("Access-Control-Allow-Origin", origin)
-					}
 					switch r.PostForm.Get("grant_type") {
 					case "urn:ietf:params:oauth:grant-type:device_code":
 						if os.Getenv("FAKERT_DEVICE_DENY") != "" {

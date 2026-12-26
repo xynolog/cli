@@ -12,7 +12,7 @@ import (
 // The subscriber count is the only thing standing between "sent" and "seen",
 // so what each value licenses the CLI to SAY is the deliverable — not the
 // number. Three genuinely different answers; conflating any two of them is
-// how a tour script ends up trusting a ✓ that meant nothing.
+// how a script ends up trusting a ✓ that meant nothing.
 func TestAudienceNote(t *testing.T) {
 	u := launcher.NewUI(true) // no ANSI, so the assertions are about words
 	for _, c := range []struct {

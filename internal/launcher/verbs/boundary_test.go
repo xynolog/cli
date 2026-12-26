@@ -12,11 +12,6 @@ package verbs
 // That is what this pins. The list below is the AGREED surface; a new entry
 // means a verb reached for something new, which is a decision worth making on
 // purpose rather than discovering later. Adding one is fine — say so here.
-//
-// One entry is a known wart rather than an agreement: `Start`. `browse
-// --launch` starts the Browser by re-entering the start command, and it is the
-// only call from a verb into the launch flow. Removing it is what would let
-// this package depend on a kernel alone; until then it is written down.
 
 import (
 	"os"
@@ -36,10 +31,8 @@ var allowedLauncherSurface = map[string]bool{
 	"LoadTokens": true,
 	// Recorded state, and which stack a verb talks to.
 	"StackSet": true, "StackState": true, "ServiceState": true, "StateDir": true,
-	"LoadStackSet": true, "SelectVerbStack": true, "SelectRuntime": true,
+	"LoadStackSet": true, "SelectVerbStack": true,
 	"CwdKBRoot": true, "StackBase": true, "StackKey": true,
-	// The Browser a verb hands off to.
-	"BrowserProbe": true, "BrowserTarget": true,
 	// `xynolog mcp`: the knowledge bases signed in to, one session for each held
 	// across calls, and why one cannot be reached.
 	"SignedInKnowledgeBases": true, "KnowledgeBase": true, "Sessions": true, "NewSessions": true,
@@ -49,8 +42,6 @@ var allowedLauncherSurface = map[string]bool{
 	"BuildVersion": true,
 	// The transport seam the tests drive.
 	"UseTransport": true,
-	// The wart: `browse --launch`. See the note above.
-	"Start": true,
 }
 
 func TestVerbsReachOnlyTheAgreedLauncherSurface(t *testing.T) {

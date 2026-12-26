@@ -2,7 +2,7 @@ package launcher
 
 // control_status.go — what xynolog status reports, as the control API states
 // it: the same rows the report prints (readRow, issuerServerRow,
-// machineServedRow, browserRow), read once and stated as data.
+// machineServedRow), read once and stated as data.
 
 import (
 	"net/url"
@@ -151,7 +151,7 @@ func codespaceStatus(c *StackState, recorded bool, published []publishedKB, toke
 	return kb
 }
 
-// publishedEntry: st's entry in the discovery document, nil when it has none.
+// publishedEntry: st's entry among published, nil when it has none.
 func publishedEntry(published []publishedKB, st *StackState) *api.DiscoveredKB {
 	for _, p := range published {
 		if p.stack == st {
@@ -160,6 +160,124 @@ func publishedEntry(published []publishedKB, st *StackState) *api.DiscoveredKB {
 		}
 	}
 	return nil
+}
+
+// publishedKB: a knowledge base at its address on this machine, as status
+// states it, and the stack it is of.
+type publishedKB struct {
+	stack *StackState
+	kb    api.DiscoveredKB
+}
+
+// publishedKBs: the knowledge bases of ss that have an address on this
+// machine and an identity, each with the stack it is of. Endpoints and
+// identity only, never a secret or credential.
+func publishedKBs(ss *StackSet) []publishedKB {
+	opt := func(v string) *string {
+		if v == "" {
+			return nil
+		}
+		return &v
+	}
+	// AT MOST ONE ENTRY PER ADDRESS. An entry is a promise about what lives at
+	// a `host:port`, and only one process can bind a port — so two entries
+	// claiming one address means at most one promise is true. A consumer
+	// cannot repair that from the outside: it has an address, and an address
+	// cannot say which KB is which. With two entries claiming
+	// localhost:4000, it would show the user's own KB under the other repo's
+	// name.
+	//
+	// The local stacks are published first and win their addresses: each
+	// `start` verified its port was free, refused one another local stack
+	// claims, and its containers bound it, which is the strongest claim
+	// available here. A codespace forward must then prove it still exists.
+	// `did` is REQUIRED in the schema, so an entry without one cannot be
+	// published at all. `start` refuses a KB that declares no site.domain,
+	// which is where a user gets a fix-it they can act on; these guards are
+	// the last resort that keeps an answer its schema refuses from being
+	// built if a record without one is in the set.
+	claimed := map[int]bool{}
+	var kbs []publishedKB
+	roots := loadRoots().Roots
+	for _, st := range localStacks(ss) {
+		if st.KBDid.IsZero() {
+			continue
+		}
+		e := api.DiscoveredKB{Host: "localhost", Port: 4000, Placement: api.KbPlacementLocal,
+			Did: st.KBDid, ManagedBy: "xynolog-launcher"}
+		// The gateway endpoint carries the real port when the config moved it.
+		if b, ok := st.Services["gateway"]; ok {
+			if p := portFromEndpoint(b.Endpoint); p != 0 {
+				e.Port = p
+			}
+		}
+		if claimed[e.Port] {
+			continue // a stale record of a port another local stack holds
+		}
+		// The site name the start recorded on the root's row, as the did is
+		// the one it recorded on the stack: what was started, not what the
+		// tree says now.
+		for _, r := range roots {
+			if r.Path == st.KBRoot && r.SiteName != "" {
+				e.SiteName = opt(r.SiteName)
+			}
+		}
+		claimed[e.Port] = true
+		kbs = append(kbs, publishedKB{stack: st, kb: e})
+	}
+	for _, c := range codespaceStacks(ss) {
+		if c.Codespace.ForwardPort == 0 {
+			continue // no local endpoint to offer
+		}
+		if c.KBDid.IsZero() {
+			// A remote KB the launcher cannot identify. Unlike the local case
+			// there is no config here to fix, so this cannot be a refusal and
+			// the entry is dropped. Whether a start should warn about it, or
+			// refuse after all, is an open question.
+			continue
+		}
+		// A forward that is not running is an address nothing answers.
+		// dropCollidingForwards zeroes the PID when it kills a forward the
+		// local stack needs but KEEPS the port, so the record that resolved a
+		// collision is exactly the one that must not be republished as live.
+		// forwardProcAlive, not forwardAlive: the question is whether OUR
+		// forward still exists, and dialing the port would answer "yes" for
+		// whoever else took it — the confusion this whole rule exists to end.
+		if !forwardProcAlive(c.Codespace.ForwardPID) {
+			continue
+		}
+		if claimed[c.Codespace.ForwardPort] {
+			continue // someone with a better claim already published it
+		}
+		claimed[c.Codespace.ForwardPort] = true
+		kbs = append(kbs, publishedKB{stack: c, kb: api.DiscoveredKB{
+			Host: "localhost", Port: c.Codespace.ForwardPort, Placement: api.KbPlacementCodespace,
+			Repo: opt(c.Codespace.Repo), Did: c.KBDid, ManagedBy: "xynolog-launcher",
+		}})
+	}
+	return kbs
+}
+
+// portFromEndpoint digs the port out of a recorded health endpoint
+// (http://localhost:4000/api/health, tcp:localhost:5432).
+func portFromEndpoint(ep string) int {
+	ep = strings.TrimPrefix(ep, "http://")
+	ep = strings.TrimPrefix(ep, "https://")
+	ep = strings.TrimPrefix(ep, "tcp:")
+	if i := strings.IndexByte(ep, '/'); i >= 0 {
+		ep = ep[:i]
+	}
+	if i := strings.LastIndexByte(ep, ':'); i >= 0 {
+		n := 0
+		for _, r := range ep[i+1:] {
+			if r < '0' || r > '9' {
+				return 0
+			}
+			n = n*10 + int(r-'0')
+		}
+		return n
+	}
+	return 0
 }
 
 // sessionOf: the launcher's stored sign-in for the stack key, as the gateway
@@ -178,7 +296,9 @@ func sessionOf(key string, base *string, tokens map[string]xynolog.SignIn) *api.
 
 // sharedStatuses: the services the knowledge bases of views share, group by
 // group, each once, then each the machine serves for the knowledge bases that
-// name it. The Browser is reported and never counted.
+// name it. A shared container that runs no role of this launcher's
+// (unplacedShared) is no service the API names, so only the printed report
+// shows it.
 func sharedStatuses(views []stackView, ss *StackSet, answers *runtimeAnswers) []api.ServiceStatus {
 	out := []api.ServiceStatus{}
 	for _, g := range serviceGroups {
@@ -186,11 +306,7 @@ func sharedStatuses(views []stackView, ss *StackSet, answers *runtimeAnswers) []
 			continue
 		}
 		for _, role := range g.roles {
-			switch role {
-			case "browser":
-				out = append(out, serviceStatus(browserRow(ss, answers), g.name, false, nil))
-				continue
-			case "identity":
+			if role == "identity" {
 				r, serves := issuerServerRow(ss, answers, views)
 				out = append(out, serviceStatus(r, g.name, len(serves) > 0, serves))
 				continue

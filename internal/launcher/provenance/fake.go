@@ -114,8 +114,7 @@ func (f *fake) trustedMaterial() (root.TrustedMaterial, []verify.VerifierOption,
 }
 
 // said: the scenario's word on image, else a Xynolog release's attestation
-// of it — the Browser's workflow for the Browser's image, the services'
-// workflow for every other.
+// of it.
 func (f *fake) said(image string) (fakeAttestation, error) {
 	name, _, _ := strings.Cut(image, "@")
 	b, err := os.ReadFile(filepath.Join(f.dir, fakeFile))
@@ -132,9 +131,5 @@ func (f *fake) said(image string) (fakeAttestation, error) {
 			return said, nil
 		}
 	}
-	workflow := "publish-service-images.yml"
-	if strings.Contains(name, "/xynolog-browser:") {
-		workflow = "publish-browser.yml"
-	}
-	return fakeAttestation{Identity: "https://github.com/xynolog/images/.github/workflows/" + workflow + "@refs/tags/v0.7.0"}, nil
+	return fakeAttestation{Identity: "https://github.com/xynolog/images/.github/workflows/publish-service-images.yml@refs/tags/v0.7.0"}, nil
 }

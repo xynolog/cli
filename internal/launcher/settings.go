@@ -62,7 +62,6 @@ func settingRowText(u *UI, label string, l settingLine) string {
 var settingsTable = []setting{
 	{name: "runtime", appliesTo: api.SettingAppliesToMachine, show: showRuntime, saves: []string{"rootsRegistry.Runtime"},
 		set: setRuntime, unset: unsetRuntime},
-	{name: "browser", appliesTo: api.SettingAppliesToMachine, show: showBrowserDocument, changedBy: editBrowserDocument},
 	{name: "worker", appliesTo: api.SettingAppliesToMachine, show: showWorkerPoolDocument, changedBy: editWorkerPoolDocument},
 	{name: "issuer", appliesTo: api.SettingAppliesToMachine, show: showIssuerDocument, changedBy: editIssuerDocument},
 	{name: "vectors", appliesTo: api.SettingAppliesToMachine, show: showVectorStoreDocument, changedBy: editVectorStoreDocument},
@@ -89,7 +88,7 @@ var registryBookkeeping = map[string]bool{
 }
 
 const settingsUsage = `Usage: xynolog settings [<name> [<value> | --unset]] [--root <path|name>]
-       xynolog settings browser|worker|issuer|vectors --path
+       xynolog settings worker|issuer|vectors --path
 
 Every setting the launcher keeps: its value, and where the value came from.
 Machine settings apply to every knowledge base on this machine; knowledge-base
@@ -99,8 +98,6 @@ settings to the one you are in, or the one --root names.
   xynolog settings <name>            show one
   xynolog settings <name> <value>    set it (checked as a start would check it)
   xynolog settings <name> --unset    return it to its default
-  xynolog settings browser --path    print where the Browser's document is,
-                                     and nothing else
   xynolog settings worker --path     print where the worker's document is,
                                      and nothing else
   xynolog settings issuer --path     print where the issuer's document is,
@@ -113,10 +110,6 @@ Settings:
                                    container, podman or docker
   secret          machine          Where your own secrets come from (pointers,
                                    never values): xynolog settings secret --help
-  browser         machine          The Browser's document: the image, memory
-                                   and port of the Browser this machine runs.
-                                   Edit it; the next start runs what it says.
-                                   The first command that needs it writes it.
   worker          machine          The worker's document: the image, memory
                                    and log level of the worker this machine
                                    does knowledge bases' jobs with. Edit it;
@@ -202,12 +195,12 @@ func Settings(args []string) int {
 	}
 	if pathOnly {
 		if flag != "" || value != "" || unset {
-			u.Fail("--path takes nothing else: xynolog settings browser|worker|issuer|vectors --path")
+			u.Fail("--path takes nothing else: xynolog settings worker|issuer|vectors --path")
 			return 1
 		}
 		read, known := machineDocuments[name]
 		if !known {
-			u.Fail("--path is for the Browser's, the worker's, the issuer's and the vector store's documents: xynolog settings browser|worker|issuer|vectors --path")
+			u.Fail("--path is for the worker's, the issuer's and the vector store's documents: xynolog settings worker|issuer|vectors --path")
 			return 1
 		}
 		path, ok := read(u.quieted(true))
@@ -321,10 +314,6 @@ func refuseUnrooted(u *UI, s setting, rootErr error) bool {
 // none, as a start writes it. ok=false: the document does not hold, which was
 // said.
 var machineDocuments = map[string]func(u *UI) (string, bool){
-	"browser": func(u *UI) (string, bool) {
-		doc, ok := readBrowserDocument(u, false)
-		return doc.path, ok
-	},
 	"worker": func(u *UI) (string, bool) {
 		doc, ok := readWorkerPoolDocument(u, false)
 		return doc.path, ok
@@ -459,7 +448,7 @@ func setRuntimePref(rt string) error {
 }
 
 func setRuntime(u *UI, kb kbRoot, value string) bool {
-	if _, ok := SelectRuntime(u, value); !ok {
+	if _, ok := selectRuntime(u, value); !ok {
 		return false
 	}
 	return recorded(u, setRuntimePref(value))
@@ -499,27 +488,6 @@ func setConfig(u *UI, kb kbRoot, value string) bool {
 		return false
 	}
 	return recorded(u, updateRootEntry(kb, func(e *rootEntry) { e.Config = value }))
-}
-
-// showBrowserDocument: where the Browser's document is, and what it says. It
-// is shown as a start reads it, so showing one where there is none writes it,
-// from the launcher's catalog, at the path the row names.
-func showBrowserDocument(u *UI, kb kbRoot) []settingLine {
-	doc, err := loadBrowserDocument(false)
-	if err != nil {
-		return []settingLine{{browserDocumentPath(), fmt.Sprintf("refused, and so is every start: %v", err)}}
-	}
-	return []settingLine{
-		{doc.path, "the Browser's document: edit it, and the next start runs what it says"},
-		{string(doc.spec.Image), "spec.image"},
-		{string(doc.spec.Resources.Limits.Memory), "spec.resources.limits.memory"},
-		{doc.endpoint(), "spec.port"},
-	}
-}
-
-// editBrowserDocument: how the Browser's document is changed.
-func editBrowserDocument() string {
-	return "editing its document: " + browserDocumentPath()
 }
 
 // showIssuerDocument: where the issuer's document is, and what it says. It is

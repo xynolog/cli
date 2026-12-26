@@ -1,7 +1,7 @@
 // Package stack reads the launcher's documents: a knowledge base's, the kinds
 // of its stack, committed in .xynolog/stack/, and its project file,
-// .xynolog/config.yaml; and the Browser's, which belongs to no knowledge base
-// and is kept in the launcher's state home.
+// .xynolog/config.yaml; and those that belong to no knowledge base, kept in
+// the launcher's state home.
 //
 // A document is held to its schema in protocol/specs/src/stack/ or
 // protocol/specs/src/kb-identity/ (the Go SDK's schematexts carries their
@@ -60,7 +60,7 @@ func (r *Refused) Error() string {
 
 // Read reads the document at path as a document of the kind named, into its
 // type: KnowledgeBase, KnowledgeIndex, Issuer, Inference, ProjectConfig,
-// Browser, or WorkerPool. A document that does not hold to its schema is
+// WorkerPool, or VectorStore. A document that does not hold to its schema is
 // refused with every place it does not.
 func Read[T any](path, kindName string) (T, error) {
 	text, err := os.ReadFile(path)

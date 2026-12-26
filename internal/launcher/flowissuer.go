@@ -242,7 +242,7 @@ func flowRealm(x executor, fc flowCtx, addr, password string) int {
 		return 1
 	}
 	realm := keycloakRealm(issuerPath(rp.Issuer))
-	if !x.createRealm(keycloakBase(e, rp.Port), realm, password, keycloakRealmJSON(realm, fc.kb.ident.resource(), fc.browser.spec.Port, rp.AccessTokenLifespan, accounts)) {
+	if !x.createRealm(keycloakBase(e, rp.Port), realm, password, keycloakRealmJSON(realm, fc.kb.ident.resource(), rp.AccessTokenLifespan, accounts)) {
 		return 1
 	}
 	access, ok := x.updateAccounts(keycloakBase(e, rp.Port), realm, password, fc.kb.ident.resource(), accounts)
@@ -267,7 +267,7 @@ func flowRealm(x executor, fc flowCtx, addr, password string) int {
 	// to inject, BEFORE the first process that holds one, at the issuer those
 	// processes sign in at — see verifyServiceAccounts on why not where the
 	// launcher reaches it.
-	if !x.preflightIdentity(placementOf(fc, e).issuer(), fc.kb.ident.resource(), accounts, rp.AccessTokenLifespan, fc.browser.spec.Port, access) {
+	if !x.preflightIdentity(placementOf(fc, e).issuer(), fc.kb.ident.resource(), accounts, rp.AccessTokenLifespan, access) {
 		return 1
 	}
 	x.servedByShared("identity", sharedContainer("identity"), health, rp.Driver)

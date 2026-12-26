@@ -36,8 +36,9 @@ sync
     the key of this machine's worker, which ` + "`xynolog worker key`" + ` prints. Where
     the realm holds another, this takes the account from the worker that has it.
 
-    the loopback redirect URIs and web origins that let the Browser move port,
-    the implicit flow (off), and the access-token lifetime.
+    the loopback redirect URIs that let an application take the answer to a
+    sign-in on any port, the implicit flow (off), and the access-token
+    lifetime.
 
   Every ` + "`xynolog start`" + ` does the first by itself. The other two are this
   command's alone.
@@ -232,12 +233,6 @@ func identitySync(u *UI, args []string) int {
 	if !ok {
 		return 1
 	}
-	// The origins sync writes are the Browser's, at the port its document
-	// names: where it runs, or where the next start runs it.
-	browser, ok := readBrowserDocument(u, false)
-	if !ok {
-		return 1
-	}
 	accounts, ok := realmAccountsOf(&liveExec{u: u}, r.kb)
 	if !ok {
 		return 1
@@ -245,7 +240,7 @@ func identitySync(u *UI, args []string) int {
 	u.Log("Reconciling realm %s at %s", u.Bold(r.realm), r.base)
 
 	rep, err := syncRealm(r.base, r.realm, keycloakAdminUser, r.adminPass,
-		r.kb.ident.resource(), r.rp.AccessTokenLifespan, browser.spec.Port, accounts)
+		r.kb.ident.resource(), r.rp.AccessTokenLifespan, accounts)
 	if err != nil {
 		u.Fail("%v", err)
 		return 1

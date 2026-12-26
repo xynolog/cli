@@ -191,12 +191,11 @@ func Listen(args []string) int {
 		where = "resource " + scope
 	}
 	u.Log("Listening to %s %s", where, u.Dim("(Ctrl-C to stop)"))
-	// INBOUND ONLY. The guide's own cues (`browse --browser`, `beckon`) are not
-	// echoed back on this stream, and silence where a cue should appear must not
-	// read as "the cue never arrived" — so say it once, up front, rather than
-	// letting the absence speak.
+	// INBOUND ONLY. A person's own beckons are not echoed back on this stream,
+	// and silence where one should appear must not read as "it never arrived" —
+	// so say it once, up front, rather than letting the absence speak.
 	if !asJSON {
-		u.Log("%s", u.Dim("Shows events RECEIVED from this KB — your own beckon/browse cues are not echoed here."))
+		u.Log("%s", u.Dim("Shows events RECEIVED from this KB — your own beckons are not echoed here."))
 	}
 
 	for {

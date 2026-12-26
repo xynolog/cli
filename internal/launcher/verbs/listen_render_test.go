@@ -9,7 +9,7 @@ import (
 	xynolog "github.com/xynolog/sdk/go"
 )
 
-// A guide watching a tour needs to read the room, not decode it. These pin the
+// A person watching a KB needs to read the room, not decode it. These pin the
 // three gaps `xynolog listen` closes for a human reader: ids that should be
 // names, presence that is a STATE rather than a pair of events, and a stream
 // that shows only the participant's half of the conversation.
@@ -24,7 +24,7 @@ func TestListenRendersResourceNamesWithIdFallback(t *testing.T) {
 	}
 
 	// Never blocks and never blanks: an id the prefetch did not cover still
-	// renders, as the id. A guide can act on an id; they cannot act on "".
+	// renders, as the id. A person can act on an id; they cannot act on "".
 	unknown := r.line(u, xynolog.Frame{Channel: "browse:resource-viewed", Payload: []byte(`{"resourceId":"res-99"}`)})
 	if !strings.Contains(unknown, "res-99") {
 		t.Errorf("an unresolvable id must still render: %q", unknown)
