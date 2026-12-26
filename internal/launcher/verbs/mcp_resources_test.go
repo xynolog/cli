@@ -49,7 +49,8 @@ func linkedFixture(t *testing.T, domain string, stacks ...*launcher.StackState) 
 			t.Fatal(err)
 		}
 	}
-	const r1 = `{"@context":"https://schema.org/","@id":"r1","name":"Chapter 1","representations":[]}`
+	const r1 = `{"@context":"https://schema.org/","@id":"r1","name":"Chapter 1","representations":[],` +
+		`"originatedFrom":{"address":"https://example.org/chapter-1","learned":"stated"}}`
 	fake := xynologtest.NewFaultyTransport(xynologtest.FaultyConfig{Channels: bus.BridgedChannels,
 		MakeResponse: func(operation bus.Channel, _ json.RawMessage) (json.RawMessage, error) {
 			switch operation {
@@ -115,6 +116,19 @@ func listedLinks(t *testing.T, cs *mcp.ClientSession) ([]string, string) {
 		}
 	})
 	return links, stderr
+}
+
+// A resource taken from somewhere else is answered with where, and how that
+// was learned.
+func TestMCPAResourceSaysWhereItCameFrom(t *testing.T) {
+	cs, _ := linkedFixture(t, "example.org:my-kb", localOf("did:web:example.org:my-kb"))
+	for tool, args := range map[string]map[string]any{"browse_resource": {"resourceId": "r1"}, "browse_resources": {}} {
+		answered := callTool(t, cs, tool, args)
+		if text := jsonText(answered.StructuredContent); answered.IsError ||
+			!strings.Contains(text, `"originatedFrom":{"address":"https://example.org/chapter-1","learned":"stated"}`) {
+			t.Errorf("%s answered %s", tool, text)
+		}
+	}
 }
 
 func TestMCPAResourceIsReadByItsLink(t *testing.T) {
