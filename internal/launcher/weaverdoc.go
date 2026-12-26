@@ -62,6 +62,12 @@ func graphDatabase(did string) string {
 // when it first starts, and serves from then on.
 const neo4jDatabaseVar = "NEO4J_initial_dbms_default__database"
 
+// neo4jBoltVar: Neo4j's setting for where it says its Bolt is. Its own page
+// connects there, once Neo4j has put the name it was asked by in place of
+// `localhost`. The services dial the address their documents state, and ask
+// for no other.
+const neo4jBoltVar = "NEO4J_server_bolt_advertised__address"
+
 // graphConfig: the graph database a service of the knowledge base served
 // reaches, as its document states it. ONE decider, for the Weaver's document,
 // which writes the graph, and the Librarian's, which reads it. who names the
