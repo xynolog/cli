@@ -523,19 +523,19 @@ func (x *liveExec) pull(img string) bool {
 }
 
 func (x *liveExec) runDetached(args []string) (string, bool) {
-	x.forgetContainer(args[slices.Index(args, "--name")+1])
 	argv, env := offCommandLine(withLogOpts(x.rt, args))
 	x.u.EchoCmd(x.rt, argv...)
 	id, err := runDetached(x.rt, env, argv...)
 	if err != nil {
 		return "", false
 	}
+	x.forgetContainer(args[slices.Index(args, "--name")+1])
 	return id, true
 }
 
-// forgetContainer forgets which container ran as name: the one this start is
-// about to run there is another, and is recorded once it answers, which it may
-// never do. What the service is, and where it is asked, stand.
+// forgetContainer forgets which container ran as name before: the one that
+// runs there now is another, and is recorded once it answers, which it may
+// never do.
 func (x *liveExec) forgetContainer(name string) {
 	if x.st != nil && x.st.forgetContainer(name) {
 		saveStack(x.st)

@@ -260,12 +260,12 @@ func serviceStatus(r statusRow, group api.ServiceGroup, counted bool, serves []s
 }
 
 // containerOf: the container r's service runs in, as the launcher recorded it
-// when it started it; nil with no record of one. Whatever records a memory
-// records the rest beside it. A record with none is of a service whose
-// container a start has replaced, or one an earlier launcher started.
+// when it started it; nil with no record of one. A record with no image is of
+// a service whose container a start has replaced (forgetContainer), and one
+// with no memory was written by an earlier launcher.
 func containerOf(r statusRow) *api.ServiceContainer {
 	c := r.container
-	if c == nil || c.Memory == "" {
+	if c == nil || c.Image == "" || c.Memory == "" {
 		return nil
 	}
 	return &api.ServiceContainer{Name: c.Container, Image: api.Image(c.Image),

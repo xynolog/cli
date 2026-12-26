@@ -93,8 +93,9 @@ func TestServiceStatusSaysTheContainerItRunsIn(t *testing.T) {
 	started := time.Date(2026, 12, 22, 4, 45, 54, 0, time.UTC)
 	recorded := ServiceState{Container: "xynolog-kb-smelter", Image: "ghcr.io/xynolog/xynolog-smelter:26.12.1@sha256:ab", Memory: "8G", StartedAt: started}
 	said := &api.ServiceContainer{Name: "xynolog-kb-smelter", Image: "ghcr.io/xynolog/xynolog-smelter:26.12.1@sha256:ab", Memory: "8G", StartedAt: "2026-12-22T04:45:54Z"}
-	noMemory := recorded
+	noMemory, replaced := recorded, recorded
 	noMemory.Memory = ""
+	replaced.forgetContainer()
 
 	tests := []struct {
 		name string
@@ -104,6 +105,7 @@ func TestServiceStatusSaysTheContainerItRunsIn(t *testing.T) {
 		{"running", statusRow{word: "running", container: &recorded}, said},
 		{"exited", statusRow{word: "exited", container: &recorded}, said},
 		{"recorded with no memory", statusRow{word: "running", container: &noMemory}, nil},
+		{"replaced since it was recorded", statusRow{word: "running", container: &replaced}, nil},
 		{"found by name, with no record", statusRow{word: "running"}, nil},
 		{"gone", statusRow{word: "absent", container: &recorded}, nil},
 		{"under a runtime that did not answer", statusRow{word: "unknown", unknown: true, container: &recorded}, nil},
@@ -165,14 +167,36 @@ func TestReadRowFindsTheRecordOfASharedContainerTheStackHasNoneOf(t *testing.T) 
 }
 
 // What runs under a name next is another container, and may run under another
-// runtime: a stop has to look for it there.
-func TestAReplacedContainerIsForgottenUnderTheRuntimeOfTheNext(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	saveShared(&ServiceState{Container: "xynolog-jaeger", ID: "abc", Image: "jaeger:1", Memory: "1G", Runtime: "docker",
-		Endpoint: "http://localhost:16686/", Ports: []int{16686}, StartedAt: time.Now()})
-	forgetSharedContainer("xynolog-jaeger", "container")
-	want := &ServiceState{Container: "xynolog-jaeger", Runtime: "container", Endpoint: "http://localhost:16686/", Ports: []int{16686}}
-	if got := LoadStackSet().Shared["xynolog-jaeger"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("the record is %+v, want %+v", got, want)
+// runtime: a stop has to look for it there. What a start compares to decide
+// whether to keep what runs stands. A run that failed replaced nothing: another
+// knowledge base's start may just have taken the name.
+func TestARunForgetsTheContainerItReplaced(t *testing.T) {
+	recorded := ServiceState{Container: "xynolog-jaeger", ID: "abc", Image: "jaeger:1", Memory: "1G", Runtime: "docker",
+		Endpoint: "http://localhost:16686/", Ports: []int{16686}, StartedAt: time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)}
+	forgotten := ServiceState{Container: "xynolog-jaeger", Memory: "1G", Runtime: "podman",
+		Endpoint: "http://localhost:16686/", Ports: []int{16686}}
+	for _, c := range []struct {
+		name string
+		says harness.Says
+		want ServiceState
+	}{
+		{"a run", harness.Says{Out: "def"}, forgotten},
+		{"a run that failed", harness.Says{Exit: 125}, recorded},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			shim := t.TempDir()
+			harness.StandIn(t, shim, "podman", c.says)
+			t.Setenv("PATH", shim)
+			before := recorded
+			saveShared(&before)
+			x := &liveExec{u: NewUI(true), rt: "podman"}
+			if _, ok := x.runDetached([]string{"run", "-d", "--name", "xynolog-jaeger", "jaeger:2"}); ok != (c.says.Exit == 0) {
+				t.Fatalf("the run is said to have worked: %v", ok)
+			}
+			if got := LoadStackSet().Shared["xynolog-jaeger"]; !reflect.DeepEqual(*got, c.want) {
+				t.Errorf("the record is %+v, want %+v", *got, c.want)
+			}
+		})
 	}
 }

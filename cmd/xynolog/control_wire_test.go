@@ -460,6 +460,26 @@ func TestTheStatusForgetsAContainerAStartReplaced(t *testing.T) {
 	}
 }
 
+// A service that came up after its start gave up on it is kept by the next one,
+// which finds it running the image it would run.
+func TestAStartKeepsAServiceThatCameUpLate(t *testing.T) {
+	s := newScenario(t, "container")
+	if _, stderr, code := s.run(t, "start"); code != 0 {
+		t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	usual, image := s.extraEnv, readSharedRecords(t, s).Shared["xynolog-prometheus"].Image
+	s.extraEnv = append(slices.Clone(usual), "FAKERT_STATE_prometheus=exited", "FAKERT_SKIP_SERVE=9090")
+	if stdout, _, code := s.run(t, "start", "--service", "metrics"); code == 0 {
+		t.Fatalf("a Prometheus that never answers was started:\n%s", stdout)
+	}
+	s.extraEnv = append(slices.Clone(usual), "FAKERT_STATE_prometheus=running", "FAKERT_IMAGE_prometheus="+image)
+	stdout, stderr, code := s.run(t, "start")
+	if code != 0 {
+		t.Fatalf("the next start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	mustContain(t, "the next start", stdout, "metrics — Prometheus already running")
+}
+
 // A start that stopped nothing has nothing to forget: the Browser runs under
 // another runtime, holds its port there, and is in the container it was.
 func TestTheStatusKeepsAContainerAStartDidNotReplace(t *testing.T) {

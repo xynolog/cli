@@ -421,8 +421,10 @@ func (st *StackState) forgetContainer(name string) bool {
 	return false
 }
 
+// forgetContainer: what a start compares to decide whether to keep what runs
+// stands, for a service that answers after its start gave up on it.
 func (s *ServiceState) forgetContainer() {
-	s.ID, s.Image, s.Memory, s.StartedAt = "", "", "", time.Time{}
+	s.ID, s.Image, s.StartedAt = "", "", time.Time{}
 }
 
 // signsInAtSharedIssuer: whether the stack's knowledge base signs in at the
