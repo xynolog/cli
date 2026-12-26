@@ -54,14 +54,14 @@ container image pull ghcr.io/xynolog/xynolog-librarian:latest@sha256:<verified>
 container image pull ghcr.io/xynolog/xynolog-dispatcher:latest@sha256:<verified>
 container image pull ghcr.io/xynolog/xynolog-smelter:latest@sha256:<verified>
 container image pull ghcr.io/xynolog/xynolog-weaver:latest@sha256:<verified>
-# traces: keep xynolog-jaeger if its record says http://localhost:16686 under container and it runs jaegertracing/all-in-one:1.76.0@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac; else stop/rm it, then run it
+# traces: keep xynolog-jaeger if its record says http://localhost:16686 under container with 1G and it runs jaegertracing/all-in-one:1.76.0@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac; else stop/rm it, then run it
 # else:
 container stop xynolog-jaeger
 container rm xynolog-jaeger
 # require free ports: 16686 14318
 container run -d --name xynolog-jaeger --memory 1G -p 127.0.0.1:16686:16686 -p <host-addr>:14318:4318 jaegertracing/all-in-one:1.76.0@sha256:ab6f1a1f0fb49ea08bcd19f6b84f6081d0d44b364b6de148e1798eb5816bacac
 # wait: http://localhost:16686 (30s)
-# metrics: keep xynolog-prometheus if its record says http://localhost:9090/-/healthy under container, its prometheus.yml is what this start writes, and it runs prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702; else stop/rm it, then run it
+# metrics: keep xynolog-prometheus if its record says http://localhost:9090/-/healthy under container with 1G, its prometheus.yml is what this start writes, and it runs prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702; else stop/rm it, then run it
 # else:
 container stop xynolog-prometheus
 container rm xynolog-prometheus
@@ -70,7 +70,7 @@ container rm xynolog-prometheus
 container run -d --name xynolog-prometheus --memory 1G -p 127.0.0.1:9090:9090 --volume <state-home>/shared/prometheus.yml:/etc/prometheus/prometheus.yml:ro prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
 # wait: http://localhost:9090/-/healthy (30s)
 # probe: Jaeger at http://localhost:16686 — the collector sends traces to it if it answers, else discards them
-# collector: keep xynolog-otel-collector if its record says http://<host-addr>:24110/metrics under container, its collector.yaml is what this start writes, and it runs otel/opentelemetry-collector:0.137.0@sha256:089a8b3c81d328a190f6f0740b30c15b0c7f1f2cfeadeb810355574d5158b31c; else stop/rm it, then run it
+# collector: keep xynolog-otel-collector if its record says http://<host-addr>:24110/metrics under container with 1G, its collector.yaml is what this start writes, and it runs otel/opentelemetry-collector:0.137.0@sha256:089a8b3c81d328a190f6f0740b30c15b0c7f1f2cfeadeb810355574d5158b31c; else stop/rm it, then run it
 # else:
 container stop xynolog-otel-collector
 container rm xynolog-otel-collector
@@ -133,7 +133,7 @@ container rm xynolog-qdrant
 # vectors state: <data-home>/shared/qdrant (created if absent; reused across restarts)
 container run -d --name xynolog-qdrant --memory 1G -p <host-addr>:6330:6333 -v <data-home>/shared/qdrant:/qdrant/storage -e QDRANT__SERVICE__API_KEY -e QDRANT__SERVICE__JWT_RBAC=true qdrant/qdrant:v1.19.1@sha256:12364fe851b9f17356fc88189fc06d1b521262e04659ec7345975b00c9246a10
 # wait: http://<host-addr>:6330/readyz (15s)
-# ollama: keep the shared Ollama if its record says http://<host-addr>:11434 under container and it runs ollama/ollama:0.40.10@sha256:4c5b27871a3239a717048f9b93057680a51b60c8119a7016aebb57f938e25e35; else stop/rm it, then reuse a host Ollama or run the container
+# ollama: keep the shared Ollama if its record says http://<host-addr>:11434 under container with 24G and it runs ollama/ollama:0.40.10@sha256:4c5b27871a3239a717048f9b93057680a51b60c8119a7016aebb57f938e25e35; else stop/rm it, then reuse a host Ollama or run the container
 # ensure inference, embedding models present at http://<host-addr>:11434 (pull each missing one): gemma4:26b, gemma4:e2b, nomic-embed-text
 # else:
 container stop xynolog-ollama

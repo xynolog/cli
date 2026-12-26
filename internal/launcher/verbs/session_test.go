@@ -152,6 +152,8 @@ type gatewayStub struct {
 	replies map[bus.Channel]string
 	// documents: route → the JSON a read of it answers.
 	documents map[string]string
+	// refusesUploads: how every upload is refused; none is, by the zero value.
+	refusesUploads refusedUpload
 
 	mu    sync.Mutex
 	shown []shown
@@ -162,6 +164,14 @@ type gatewayStub struct {
 	// streams: clientId → the events its stream is sent.
 	streams map[string]chan string
 	done    chan struct{}
+}
+
+// refusedUpload: a status, and why, in the gateway's words; or a connection
+// closed with no answer.
+type refusedUpload struct {
+	status  int
+	why     string
+	hangsUp bool
 }
 
 func newGatewayStub(t *testing.T, accepts func(token string) bool) *gatewayStub {
@@ -251,6 +261,16 @@ func (g *gatewayStub) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		refused := g.refusesUploads
+		if refused.hangsUp {
+			panic(http.ErrAbortHandler)
+		}
+		if refused.status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(refused.status)
+			_ = json.NewEncoder(w).Encode(api.ErrorResponse{Error: refused.why})
+			return
+		}
 		g.mu.Lock()
 		g.uploads = append(g.uploads, r.MultipartForm.Value)
 		g.mu.Unlock()
@@ -311,6 +331,18 @@ func (g *gatewayStub) times(route, token string) int {
 func gatewayFixture(t *testing.T, gateway *gatewayStub) {
 	t.Helper()
 	gatewayAt(t, gateway.URL)
+}
+
+// uploadingFrom is gatewayFixture with a clone the recorded stack stands in,
+// whose files can be uploaded.
+func uploadingFrom(t *testing.T, gateway *gatewayStub) (root string) {
+	t.Helper()
+	gatewayFixture(t, gateway)
+	root = t.TempDir()
+	stack := localStack(launcher.ServiceState{Endpoint: gateway.URL + "/api/health"})
+	stack.KBRoot = root
+	recordStacks(t, stack)
+	return root
 }
 
 // gatewayAt is verbFixture with the recorded stack's gateway at base.

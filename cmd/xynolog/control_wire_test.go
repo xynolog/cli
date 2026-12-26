@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/xynolog/cli/internal/launcher/harness"
+
+	"github.com/xynolog/sdk/go/api"
 )
 
 // controlAPIVersion: the version the spec's ApiVersion.json fixes.
@@ -269,5 +272,301 @@ func TestControlDrivesALifecycleOverStdio(t *testing.T) {
 
 	if err := c.end(); err != nil {
 		t.Errorf("xynolog control ended with %v when its stdin closed, want exit 0", err)
+	}
+}
+
+// startedContainer: a container a start ran, as its run line has it.
+type startedContainer struct{ memory, line string }
+
+// startedContainers: each container argv ran detached, by its name; the last
+// run of a name is the one that stands.
+func startedContainers(t *testing.T, argv string) map[string]startedContainer {
+	t.Helper()
+	started := map[string]startedContainer{}
+	for _, line := range strings.Split(argv, "\n") {
+		words := strings.Fields(line)
+		if !slices.Contains(words, "run") || !slices.Contains(words, "-d") {
+			continue
+		}
+		after := func(flag string) string {
+			i := slices.Index(words, flag)
+			if i < 0 || i+1 >= len(words) {
+				t.Fatalf("a container was run with no %s: %s", flag, line)
+			}
+			return words[i+1]
+		}
+		started[after("--name")] = startedContainer{memory: after("--memory"), line: line}
+	}
+	return started
+}
+
+// statusServices: every service status.snapshot answers for s, the knowledge
+// base's and then the shared, asked of a control server that ends with the
+// call.
+func statusServices(t *testing.T, s *scenario) []api.ServiceStatus {
+	t.Helper()
+	c := startControl(t, s)
+	answer, _ := c.call("status.snapshot", map[string]any{})
+	if err := c.end(); err != nil {
+		t.Errorf("xynolog control ended with %v when its stdin closed, want exit 0", err)
+	}
+	var snapshot api.StatusSnapshotResult
+	if err := json.Unmarshal(answer, &snapshot); err != nil || len(snapshot.KnowledgeBases) != 1 {
+		t.Fatalf("status.snapshot answered %s: %v", answer, err)
+	}
+	return slices.Concat(snapshot.KnowledgeBases[0].Services, snapshot.Shared)
+}
+
+// The status says which container each running service is in, as the start ran
+// it: the name, the image and the memory its run line has, and when it was
+// recorded. A record that holds no memory, as an earlier launcher's of Ollama
+// and of the telemetry does not, says none of it, and the next start runs that
+// service afresh, once. One that holds another memory is run afresh too.
+func TestTheStatusSaysWhichContainerEachServiceRunsIn(t *testing.T) {
+	s := newScenario(t, "container")
+	// A ceiling of the document's own, which is not the launcher's default.
+	const smelter = "    image: ghcr.io/xynolog/xynolog-smelter:latest\n    resources: { limits: { memory: "
+	editDocument(t, s, "index.yaml", smelter+"2G", smelter+"8G")
+	began := time.Now().Add(-time.Second)
+	start := func(label string) (stdout string) {
+		t.Helper()
+		stdout, stderr, code := s.run(t, "start")
+		if code != 0 {
+			t.Fatalf("%s: exit %d\nstdout:\n%s\nstderr:\n%s", label, code, stdout, stderr)
+		}
+		return stdout
+	}
+	start("the first start")
+	started := startedContainers(t, string(s.mustLog(t)))
+	for name, c := range started {
+		scripted := strings.TrimPrefix(name, "xynolog-")
+		s.extraEnv = append(s.extraEnv, "FAKERT_STATE_"+scripted+"=running", "FAKERT_IMAGE_"+scripted+"="+imageOf(t, s, name, c))
+	}
+
+	said := map[string]bool{}
+	for _, service := range statusServices(t, s) {
+		if service.State != "running" {
+			if service.Container != nil {
+				t.Errorf("%s is %s, and is said to run in %+v", service.Role, service.State, *service.Container)
+			}
+			continue
+		}
+		if service.Container == nil {
+			t.Errorf("%s runs, and no container is said", service.Role)
+			continue
+		}
+		got, ran := *service.Container, started[service.Container.Name]
+		said[got.Name] = true
+		if ran.memory == "" || string(got.Memory) != ran.memory || !slices.Contains(strings.Fields(ran.line), string(got.Image)) {
+			t.Errorf("%s is said to run in %+v; it was run by: %s", service.Role, got, ran.line)
+		}
+		at, err := time.Parse(time.RFC3339, got.StartedAt)
+		if err != nil || at.Before(began) || at.After(time.Now()) {
+			t.Errorf("%s is said to have started at %q: %v", service.Role, got.StartedAt, err)
+		}
+	}
+	for name := range started {
+		if !said[name] {
+			t.Errorf("%s was started, and no service is said to run in it", name)
+		}
+	}
+
+	if got := started["xynolog-example.github.io-test-kb-smelter"].memory; got != "8G" {
+		t.Errorf("the smelter was run with %s, want the 8G its document states", got)
+	}
+
+	recordMemory(t, s, map[string]string{"xynolog-ollama": "", "xynolog-jaeger": "", "xynolog-prometheus": "", "xynolog-otel-collector": "512M"})
+	for _, service := range statusServices(t, s) {
+		if contains := service.Role == "traces" || service.Role == "metrics" || service.Role == "inference"; contains &&
+			(service.State != "running" || service.Container != nil) {
+			t.Errorf("with no memory recorded, %s is %s in %+v, want it running in no container it names", service.Role, service.State, service.Container)
+		}
+	}
+	mustContain(t, "the start after", start("the start after"),
+		"inference — Ollama container on", "traces — Jaeger UI on", "metrics — Prometheus on", "collector — OTLP on")
+	afresh := readSharedRecords(t, s)
+	mustContain(t, "the one after that", start("the one after that"), "inference — the shared Ollama already running",
+		"traces — Jaeger already running", "metrics — Prometheus already running", "collector — OTel already running")
+	for name, record := range readSharedRecords(t, s).Shared {
+		if before := afresh.Shared[name]; before == nil || record.Memory == "" || record.StartedAt != before.StartedAt {
+			t.Errorf("a start that kept %s changed its record: %+v, was %+v", name, record, before)
+		}
+	}
+
+	// A start that leaves the backends alone records no service of its own
+	// for them, and they are in the containers they were.
+	if _, stderr, code := s.run(t, "start", "--no-observe"); code != 0 {
+		t.Fatalf("start --no-observe: exit %d\nstderr:\n%s", code, stderr)
+	}
+	for _, service := range statusServices(t, s) {
+		if service.State == "running" && service.Container == nil {
+			t.Errorf("after start --no-observe, %s runs, and no container is said", service.Role)
+		}
+	}
+}
+
+// A service started again in a container that never answers is not said to run
+// in the one before it: its record is of a container that is gone.
+func TestTheStatusForgetsAContainerAStartReplaced(t *testing.T) {
+	for _, c := range []struct {
+		role      api.ServiceRole
+		port      string
+		container string
+		start     []string
+	}{
+		{"dispatcher", "24105", "example.github.io-test-kb-dispatcher", []string{"--service", "dispatcher"}},
+		// The graph before it has the stack's record read, and written again.
+		{"smelter", "24101", "example.github.io-test-kb-smelter", []string{"--group", "index"}},
+		{"metrics", "9090", "prometheus", []string{"--service", "metrics"}},
+		{"vectors", "6330", "qdrant", []string{"--service", "vectors"}},
+		{"inference", "11434", "ollama", []string{"--service", "inference"}},
+		{"browser", "3000", "browser", []string{"--service", "browser"}},
+	} {
+		t.Run(string(c.role), func(t *testing.T) {
+			s := newScenario(t, "container")
+			if _, stderr, code := s.run(t, "start"); code != 0 {
+				t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
+			}
+			// The new container is there, and has stopped before it answers.
+			s.extraEnv = append(s.extraEnv, "FAKERT_STATE_"+c.container+"=exited", "FAKERT_SKIP_SERVE="+c.port)
+			if stdout, _, code := s.run(t, append([]string{"start"}, c.start...)...); code == 0 {
+				t.Fatalf("a %s that never answers was started:\n%s", c.role, stdout)
+			}
+			seen := false
+			for _, service := range statusServices(t, s) {
+				if service.Role != c.role {
+					continue
+				}
+				seen = true
+				if service.State != "stopped" || service.Container != nil {
+					t.Errorf("%s is %s in %+v, want it stopped in no container it names", c.role, service.State, service.Container)
+				}
+			}
+			if !seen {
+				t.Errorf("the status says nothing of %s", c.role)
+			}
+			// An ID left behind would name a container that is gone: under
+			// docker and podman nothing would then be found of the new one.
+			records, name := readSharedRecords(t, s), "xynolog-"+c.container
+			if shared := records.Shared[name]; shared != nil && shared.ID != "" {
+				t.Errorf("the record of %s still names %s", name, shared.ID)
+			}
+			for role, own := range records.Stacks[localKey].Services {
+				if own.Container == name && own.Provided == "launcher" && own.ID != "" {
+					t.Errorf("the record of %s still names %s", role, own.ID)
+				}
+			}
+		})
+	}
+}
+
+// A service that came up after its start gave up on it is kept by the next one,
+// which finds it running the image it would run.
+func TestAStartKeepsAServiceThatCameUpLate(t *testing.T) {
+	s := newScenario(t, "container")
+	if _, stderr, code := s.run(t, "start"); code != 0 {
+		t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	usual, image := s.extraEnv, readSharedRecords(t, s).Shared["xynolog-prometheus"].Image
+	s.extraEnv = append(slices.Clone(usual), "FAKERT_STATE_prometheus=exited", "FAKERT_SKIP_SERVE=9090")
+	if stdout, _, code := s.run(t, "start", "--service", "metrics"); code == 0 {
+		t.Fatalf("a Prometheus that never answers was started:\n%s", stdout)
+	}
+	s.extraEnv = append(slices.Clone(usual), "FAKERT_STATE_prometheus=running", "FAKERT_IMAGE_prometheus="+image)
+	stdout, stderr, code := s.run(t, "start")
+	if code != 0 {
+		t.Fatalf("the next start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	mustContain(t, "the next start", stdout, "metrics — Prometheus already running")
+}
+
+// A start that stopped nothing has nothing to forget: the Browser runs under
+// another runtime, holds its port there, and is in the container it was.
+func TestTheStatusKeepsAContainerAStartDidNotReplace(t *testing.T) {
+	s := newScenario(t, "container", "docker")
+	if _, stderr, code := s.run(t, "start", "--runtime", "docker"); code != 0 {
+		t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	before := *readSharedRecords(t, s).Shared["xynolog-browser"]
+	s.extraEnv = append(s.extraEnv, "FAKERT_LSOF_3000=12345", "FAKERT_PS_12345=com.docker.backend")
+	if stdout, _, code := s.run(t, "start", "--service", "browser", "--runtime", "container"); code == 0 {
+		t.Fatalf("a second Browser was started on the port of the first:\n%s", stdout)
+	}
+	after := *readSharedRecords(t, s).Shared["xynolog-browser"]
+	if before.Memory == "" || after.ID != before.ID || after.Image != before.Image || after.Memory != before.Memory ||
+		after.StartedAt != before.StartedAt || after.Runtime != before.Runtime {
+		t.Errorf("the record is %+v, was %+v", after, before)
+	}
+}
+
+// imageOf: the image name's record says it was run from, which its run line has.
+func imageOf(t *testing.T, s *scenario, name string, ran startedContainer) string {
+	t.Helper()
+	records := readSharedRecords(t, s)
+	image := ""
+	if shared := records.Shared[name]; shared != nil {
+		image = shared.Image
+	}
+	for _, stack := range records.Stacks {
+		for _, service := range stack.Services {
+			if service.Container == name && service.Image != "" {
+				image = service.Image
+			}
+		}
+	}
+	if image == "" || !slices.Contains(strings.Fields(ran.line), image) {
+		t.Fatalf("%s is recorded with the image %q; it was run by: %s", name, image, ran.line)
+	}
+	return image
+}
+
+// recordMemory has the shared record of each container hold the memory given,
+// or none for "".
+func recordMemory(t *testing.T, s *scenario, memories map[string]string) {
+	t.Helper()
+	path := statePathFor(s.home)
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(text, &state); err != nil {
+		t.Fatal(err)
+	}
+	for name, memory := range memories {
+		record := state["shared"].(map[string]any)[name].(map[string]any)
+		record["memory"] = memory
+	}
+	if text, err = json.Marshal(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, text, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The status names the page of each service a person opens one of, on the
+// port that service is asked at.
+func TestTheStatusNamesThePagesAPersonOpens(t *testing.T) {
+	s := newScenario(t, "container")
+	if _, stderr, code := s.run(t, "start"); code != 0 {
+		t.Fatalf("start: exit %d\nstderr:\n%s", code, stderr)
+	}
+	pages := map[api.ServiceRole]string{}
+	for _, service := range statusServices(t, s) {
+		if service.Page != nil {
+			pages[service.Role] = *service.Page
+		}
+	}
+	want := map[api.ServiceRole]string{
+		"browser":   "http://localhost:3000/",
+		"graph":     "http://localhost:7474/browser/",
+		"vectors":   "http://192.168.64.1:6330/dashboard",
+		"traces":    "http://localhost:16686/",
+		"metrics":   "http://localhost:9090/",
+		"collector": "http://192.168.64.1:24110/metrics",
+	}
+	if !maps.Equal(pages, want) {
+		t.Errorf("the pages are %v, want %v", pages, want)
 	}
 }

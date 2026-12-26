@@ -429,7 +429,7 @@ type sharedRun struct {
 	role, driver string
 	ready        string // what is said once it answers
 	// image: what it runs. memory: the ceiling it runs with, kept in its
-	// record; none for the telemetry, which runs with no ceiling of ours.
+	// record.
 	image, memory string
 	// pull: pulled as it (re)starts, as a Xynolog image is, so it runs what
 	// was verified.
@@ -459,16 +459,12 @@ func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 	rec := x.sharedRecord(name)
 	e := x.exposure(addr)
 	health := healthEndpoint(m.role, m.driver, fc.plan, e)
-	memoryClause := ""
-	if m.memory != "" {
-		memoryClause = " with " + m.memory
-	}
 	configClause := ""
 	if m.file != "" {
 		configClause = ", its " + m.file + " is what this start writes,"
 	}
-	x.note("%s: keep %s if its record says %s under %s%s%s and it runs %s; else stop/rm it, then run it",
-		m.role, name, health, x.rtName(), memoryClause, configClause, m.image)
+	x.note("%s: keep %s if its record says %s under %s with %s%s and it runs %s; else stop/rm it, then run it",
+		m.role, name, health, x.rtName(), m.memory, configClause, m.image)
 	served := func() {
 		if !m.notThisKB {
 			x.servedByShared(m.role, name, health, m.driver)
@@ -522,8 +518,9 @@ func flowShared(x executor, fc flowCtx, m sharedRun, addr string) int {
 
 func flowTraces(x executor, fc flowCtx, addr string) int {
 	x.banner(roleBanner(fc, "Traces (Jaeger)"))
+	d := descriptorFor("traces", "jaeger")
 	return flowShared(x, fc, sharedRun{
-		role: "traces", driver: "jaeger", image: descriptorFor("traces", "jaeger").image,
+		role: "traces", driver: "jaeger", image: d.image, memory: d.mem,
 		ready: "Jaeger UI on " + healthEndpoint("traces", "jaeger", fc.plan, x.exposure(addr)),
 		args:  func(e exposure, _ string) []string { return tracesArgs(e) },
 	}, addr)
@@ -531,8 +528,9 @@ func flowTraces(x executor, fc flowCtx, addr string) int {
 
 func flowMetrics(x executor, fc flowCtx, addr string) int {
 	x.banner(roleBanner(fc, "Metrics (Prometheus)"))
+	d := descriptorFor("metrics", "prometheus")
 	return flowShared(x, fc, sharedRun{
-		role: "metrics", driver: "prometheus", image: descriptorFor("metrics", "prometheus").image,
+		role: "metrics", driver: "prometheus", image: d.image, memory: d.mem,
 		ready: "Prometheus on http://localhost:9090",
 		file:  "prometheus.yml", config: prometheusConfig(addr),
 		args: prometheusArgs,
@@ -545,8 +543,9 @@ func flowMetrics(x executor, fc flowCtx, addr string) int {
 func flowCollector(x executor, fc flowCtx, addr string) int {
 	x.banner(roleBanner(fc, "Telemetry (OTel Collector)"))
 	traces := x.tracesUp(healthEndpoint("traces", "jaeger", fc.plan, x.exposure(addr)))
+	d := descriptorFor("collector", "otel")
 	return flowShared(x, fc, sharedRun{
-		role: "collector", driver: "otel", image: descriptorFor("collector", "otel").image,
+		role: "collector", driver: "otel", image: d.image, memory: d.mem,
 		ready: fmt.Sprintf("OTLP on %s:4318, metrics on %s", addr, healthEndpoint("collector", "otel", fc.plan, x.exposure(addr))),
 		file:  "collector.yaml", config: collectorConfig(addr, traces),
 		args: collectorArgs,
@@ -869,8 +868,8 @@ func flowOllama(x executor, fc flowCtx, role string, rp rolePlan, addr string) i
 	health := healthEndpoint(role, rp.Driver, fc.plan, x.exposure(addr))
 	base := fmt.Sprintf("http://%s:%d", x.exposure(addr).probeHost(role, rp.Port), rp.Port)
 	asked := ollamaCacheAsked(fc.opts.ollamaCache)
-	x.note("ollama: keep the shared Ollama if its record says %s under %s%s and it runs %s; else stop/rm it, then reuse a host Ollama or run the container",
-		base, x.rtName(), cacheClause(asked), rp.Image)
+	x.note("ollama: keep the shared Ollama if its record says %s under %s with %s%s and it runs %s; else stop/rm it, then reuse a host Ollama or run the container",
+		base, x.rtName(), descriptorFor("inference", "ollama").mem, cacheClause(asked), rp.Image)
 	return x.either(func() bool {
 		return !fc.restart && ollamaRecordedAs(rec, x.rtName(), base, asked) && x.containerCurrent(sharedContainer("inference"), rp.Image)
 	},
@@ -925,7 +924,7 @@ func flowOllama(x executor, fc flowCtx, role string, rp rolePlan, addr string) i
 					}
 					x.say(sayOK, "%s — Ollama container on %s (24 GB memory) %s", role, base, x.dim("("+took(d)+")"))
 					x.recordShared(ServiceState{Container: sharedContainer("inference"), ID: id, Image: rp.Image,
-						Endpoint: base, Cache: volume, Ports: portNumbers([]portNeed{need})})
+						Endpoint: base, Memory: descriptorFor("inference", "ollama").mem, Cache: volume, Ports: portNumbers([]portNeed{need})})
 					x.servedByShared(role, sharedContainer("inference"), health, rp.Driver)
 					x.ensureModels(base, fc.plan.OllamaModels)
 					return 0
@@ -934,11 +933,13 @@ func flowOllama(x executor, fc flowCtx, role string, rp rolePlan, addr string) i
 }
 
 // ollamaRecordedAs: whether the shared Ollama record says it was started
-// where this start would publish it (base), under its runtime rt, and on the
-// model cache asked for, when one is. No record says nothing, so an Ollama
-// running without one is restarted into one.
+// where this start would publish it (base), under its runtime rt, with the
+// memory this start would give it, and on the model cache asked for, when one
+// is. No record says nothing, so an Ollama running without one is restarted
+// into one.
 func ollamaRecordedAs(rec *ServiceState, rt, base, asked string) bool {
-	return rec != nil && rec.Runtime == rt && rec.Endpoint == base && (asked == "" || rec.Cache == asked)
+	return rec != nil && rec.Runtime == rt && rec.Endpoint == base && rec.Memory == descriptorFor("inference", "ollama").mem &&
+		(asked == "" || rec.Cache == asked)
 }
 
 // cacheClause: the plan note's words for the cache a start asks for.

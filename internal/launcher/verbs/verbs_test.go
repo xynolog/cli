@@ -38,6 +38,33 @@ func TestBrowseJSONPrintsTheResponseInProcess(t *testing.T) {
 	harness.MustContainAll(t, "response", out, `{"resources":[],"total":0,"offset":0,"limit":20}`)
 }
 
+// A resource taken from somewhere else says where, and how that was learned:
+// an object, which the listing reads past and --json prints.
+func TestBrowseReadsWhereAResourceCameFrom(t *testing.T) {
+	const origin = `"originatedFrom":{"address":"https://example.org/article?id=7","learned":"given"}`
+	const resource = `{"@context":"https://schema.org/","@id":"res-1","name":"An article","representations":[],` + origin + `}`
+	for _, read := range []struct {
+		args    []string
+		channel bus.Channel
+		reply   string
+		want    string
+	}{
+		{nil, "browse:resources-requested", `{"resources":[` + resource + `],"total":1,"offset":0,"limit":20}`, "An article"},
+		{[]string{"--json"}, "browse:resources-requested", `{"resources":[` + resource + `],"total":1,"offset":0,"limit":20}`, origin},
+		{[]string{"res-1", "--json"}, "browse:resource-requested", `{"resource":` + resource + `,"lastSequence":1}`, origin},
+	} {
+		fake, restore := withFake(t)
+		fake.QueueReply(read.channel, json.RawMessage(read.reply))
+		out := harness.CaptureStdout(t, func() {
+			if code := Browse(read.args); code != 0 {
+				t.Errorf("browse %v: exit %d", read.args, code)
+			}
+		})
+		restore()
+		harness.MustContainAll(t, strings.Join(append([]string{"browse"}, read.args...), " "), out, read.want)
+	}
+}
+
 func TestBrowseSendsItsFilters(t *testing.T) {
 	fake, restore := withFake(t)
 	defer restore()

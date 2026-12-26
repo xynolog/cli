@@ -529,7 +529,18 @@ func (x *liveExec) runDetached(args []string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	x.forgetContainer(args[slices.Index(args, "--name")+1])
 	return id, true
+}
+
+// forgetContainer forgets which container ran as name before: the one that
+// runs there now is another, and is recorded once it answers, which it may
+// never do.
+func (x *liveExec) forgetContainer(name string) {
+	if x.st != nil && x.st.forgetContainer(name) {
+		saveStack(x.st)
+	}
+	forgetSharedContainer(name, x.rt)
 }
 
 func (x *liveExec) waitHTTP(label, container, url string, seconds int) (time.Duration, bool) {
@@ -714,11 +725,11 @@ func (x *liveExec) record(role, id, image, provided, endpoint, driver string) {
 	if x.plan != nil {
 		models = x.plan.Roles[role].Models
 	}
-	container := ""
+	container, memory := "", ""
 	if provided == providedLauncher {
-		container = descriptorFor(role, driver).containerName(x.kb.key())
+		container, memory = descriptorFor(role, driver).containerName(x.kb.key()), x.plan.memory(role)
 	}
-	x.stack().recordService(role, container, id, image, provided, endpoint, driver, models)
+	x.stack().recordService(role, container, id, image, memory, provided, endpoint, driver, models)
 }
 
 func (x *liveExec) servedByShared(role, container, endpoint, driver string) {
@@ -726,7 +737,7 @@ func (x *liveExec) servedByShared(role, container, endpoint, driver string) {
 	if x.plan != nil {
 		models = x.plan.Roles[role].Models
 	}
-	x.stack().recordService(role, container, "", "", providedShared, endpoint, driver, models)
+	x.stack().recordService(role, container, "", "", "", providedShared, endpoint, driver, models)
 }
 
 // stack: the record this start writes to. A full start began it (initStack);

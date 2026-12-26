@@ -285,6 +285,9 @@ type BrowserProbe struct {
 	Running  bool   // the endpoint answers — the only test of "can a human open this"
 	State    string // container state; "" when no container carries either handle
 	Unknown  bool   // State is "" and a runtime that might hold the container did not answer
+	// Container: the launcher's record of the container found; nil when none
+	// was, or another than the one recorded.
+	Container *ServiceState
 }
 
 // BrowserTarget probes the Browser, for browserRow and for `browse
@@ -322,6 +325,9 @@ func BrowserTarget(ss *StackSet, override string, answers *runtimeAnswers) Brows
 		runsUnder, _ = machineRuntime()
 	}
 	p.State, _, p.Unknown = answers.inspect(rts, handle, runsUnder)
+	if b != nil && p.State != "" && runsUnder == b.Runtime {
+		p.Container = b
+	}
 	if p.State == "" && !p.Unknown && handle != name {
 		// A stale recorded ID must not contradict a live endpoint ("absent"
 		// beside ✓): the stable name is the fallback truth.
@@ -479,6 +485,7 @@ type statusRow struct {
 	unconfigured bool          // the stack's documents ask for no such service
 	unknown      bool          // the runtime that would run it did not answer, so nothing of it was inspected
 	rec          *ServiceState // the stack's record of it; nil for one discovered by name
+	container    *ServiceState // the launcher's record of the container it runs in; nil when it runs none, or has none recorded
 }
 
 // label: the row's SERVICE cell — the role, and the product its driver names.
@@ -565,6 +572,7 @@ func readRow(v stackView, role string, shared map[string]*ServiceState) statusRo
 		if m := shared[rec.Container]; m != nil {
 			h := sharedHandles(m.Runtime, rec.Container, m)[0]
 			state, r.rt, r.unknown = v.answers.inspect([]string{m.Runtime}, h, m.Runtime)
+			r.container = m
 		}
 	case handle == "":
 		// A container-less role (embedding, provided elsewhere) has
@@ -575,6 +583,14 @@ func readRow(v stackView, role string, shared map[string]*ServiceState) statusRo
 		r.rt = "external"
 	default:
 		state, r.rt, r.unknown = v.answers.inspect(v.runtimes, handle, v.runsUnder)
+		r.container = rec
+		if m := shared[handle]; rec == nil && m != nil && r.rt == m.Runtime {
+			// A shared container this stack's start did not reach, or left
+			// alone (--no-observe), has its record all the same.
+			if held, _, _ := v.answers.inspect([]string{m.Runtime}, sharedHandles(m.Runtime, handle, m)[0], m.Runtime); held != "" {
+				r.container = m
+			}
+		}
 	}
 	r.healthy = endpoint != "" && roleHealthy(role, endpoint)
 	if role == "inference" && rec == nil && state == "" && r.healthy {
@@ -621,7 +637,7 @@ func issuerServerRow(ss *StackSet, answers *runtimeAnswers, views []stackView) (
 			serves = append(serves, v.name)
 		}
 	}
-	r := statusRow{role: "identity", rt: "—", rec: rec}
+	r := statusRow{role: "identity", rt: "—", rec: rec, container: rec}
 	if rec == nil {
 		r.word, r.hint = "absent", "a start of a knowledge base that names it (spec.issuer.shared) runs it"
 		return r, serves
@@ -656,7 +672,7 @@ func machineServedRow(ss *StackSet, answers *runtimeAnswers, views []stackView, 
 			serves = append(serves, v.name)
 		}
 	}
-	r := statusRow{role: role, product: driverDisplay(role, probeDriver(role)), rt: "—", rec: rec}
+	r := statusRow{role: role, product: driverDisplay(role, probeDriver(role)), rt: "—", rec: rec, container: rec}
 	if rec == nil {
 		r.word, r.hint = "absent", "a start of a knowledge base that names it shared runs it"
 		return r, serves
@@ -707,7 +723,7 @@ func printMachineServed(u *UI, views []stackView, ss *StackSet, answers *runtime
 func browserRow(ss *StackSet, answers *runtimeAnswers) statusRow {
 	b := ss.Shared[sharedContainer("browser")]
 	p := BrowserTarget(ss, "", answers)
-	r := statusRow{role: "browser", rt: "—", word: p.State, probe: p.Endpoint, healthy: p.Running, unknown: p.Unknown}
+	r := statusRow{role: "browser", rt: "—", word: p.State, probe: p.Endpoint, healthy: p.Running, unknown: p.Unknown, container: p.Container}
 	if b != nil && b.Runtime != "" {
 		r.rt = b.Runtime
 	}
